@@ -4,6 +4,7 @@ import SavedPlace from './models/SavedPlace.js';
 import AlertSubscription from './models/AlertSubscription.js';
 import User from './models/User.js';
 import { createSession, destroySession, hashPassword, requireAuth, verifyPassword } from './auth.js';
+import { getWeatherForecast } from './weatherProvider.js';
 
 const router = Router();
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -64,19 +65,6 @@ async function geocode(query) {
   }));
 }
 
-function forecastUrl(latitude, longitude, units = 'C', days = 7) {
-  const fahrenheit = units === 'F';
-  const url = new URL('https://api.open-meteo.com/v1/forecast');
-  url.search = new URLSearchParams({
-    latitude: String(latitude), longitude: String(longitude), timezone: 'auto', forecast_days: String(days),
-    temperature_unit: fahrenheit ? 'fahrenheit' : 'celsius', wind_speed_unit: fahrenheit ? 'mph' : 'kmh', precipitation_unit: fahrenheit ? 'inch' : 'mm',
-    current: 'temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,precipitation,wind_speed_10m',
-    hourly: 'temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,precipitation_probability,rain,showers,weather_code,uv_index,thunderstorm_probability,wind_speed_10m,wind_gusts_10m,et0_fao_evapotranspiration',
-    daily: 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,rain_sum,precipitation_probability_max,et0_fao_evapotranspiration,uv_index_max,wind_speed_10m_max,wind_gusts_10m_max'
-  });
-  return url;
-}
-
 router.get('/search', async (req, res) => {
   const query = String(req.query.q || '').trim();
   if (query.length < 2) return res.status(400).json({ error: 'कम से कम 2 अक्षर लिखें। / Enter at least 2 letters.' });
@@ -120,9 +108,13 @@ router.post('/auth/logout', requireAuth, async (req, res) => { await destroySess
 router.get('/weather', async (req, res) => {
   const latitude = Number(req.query.lat), longitude = Number(req.query.lon);
   if (!validCoordinates(latitude, longitude)) return res.status(400).json({ error: 'Valid coordinates are required.' });
+  const timezone = String(req.query.tz || 'Asia/Kolkata').slice(0, 64);
+  try { new Intl.DateTimeFormat('en', { timeZone: timezone }); } catch { return res.status(400).json({ error: 'A valid timezone is required.' }); }
   try {
     res.set('Cache-Control', 'public, max-age=300');
-    res.json(await fetchJson(forecastUrl(latitude, longitude, req.query.units === 'F' ? 'F' : 'C')));
+    const forecast = await getWeatherForecast(latitude, longitude, req.query.units === 'F' ? 'F' : 'C', timezone);
+    if (forecast.backupProvider || forecast.cacheStatus === 'stale') res.set('X-Weather-Source', forecast.source || forecast.cacheStatus);
+    res.json(forecast);
   } catch (error) { logProviderFailure('weather', error); res.status(502).json({ error: 'Weather data is temporarily unavailable.' }); }
 });
 
@@ -197,10 +189,11 @@ router.post('/assistant', async (req, res) => {
   const isTomorrow = /\b(kal|tomorrow)\b/i.test(question);
   const dayIndex = isDayAfterTomorrow ? 2 : isTomorrow ? 1 : 0;
   try {
-    const data = await fetchJson(forecastUrl(Number(place.latitude), Number(place.longitude), 'C', 7));
+    const timezone = String(req.body?.timezone || 'Asia/Kolkata').slice(0, 64);
+    const data = await getWeatherForecast(Number(place.latitude), Number(place.longitude), 'C', timezone);
     const name = place.name || 'is jagah';
     const dayName = dayIndex === 0 ? 'Aaj' : dayIndex === 1 ? 'Kal' : 'Parso';
-    const rainChance = data.daily.precipitation_probability_max?.[dayIndex] ?? 0;
+    const rainChance = data.daily.precipitation_probability_max?.[dayIndex] ?? null;
     const rainfall = data.daily.precipitation_sum?.[dayIndex] ?? 0;
     const weather = data.daily.weather_code?.[dayIndex] ?? 0;
     const min = Math.round(data.daily.temperature_2m_min[dayIndex]);
@@ -210,14 +203,16 @@ router.post('/assistant', async (req, res) => {
     const thunderForDay = Math.max(0, ...thunder.filter((_value, index) => data.hourly.time[index].startsWith(date)));
     let answer;
     if (/baarish|barish|rain/i.test(question)) {
-      answer = rainChance >= 50
-        ? `${dayName} ${name} mein baarish ki sambhavana ${rainChance}% hai; model lagbhag ${rainfall} mm rain dikha raha hai.`
-        : `${dayName} ${name} mein baarish ki sambhavana kam (${rainChance}%) hai; model lagbhag ${rainfall} mm rain dikha raha hai.`;
+      answer = rainChance == null
+        ? `${dayName} ${name} ke liye baarish ki percentage backup forecast mein nahi mili; model lagbhag ${rainfall} mm rain dikha raha hai.`
+        : rainChance >= 50
+          ? `${dayName} ${name} mein baarish ki sambhavana ${rainChance}% hai; model lagbhag ${rainfall} mm rain dikha raha hai.`
+          : `${dayName} ${name} mein baarish ki sambhavana kam (${rainChance}%) hai; model lagbhag ${rainfall} mm rain dikha raha hai.`;
     } else {
-      answer = `${dayName} ${name} ka forecast ${weatherDescription(weather)} hai. Temperature lagbhag ${min}°C se ${max}°C rahega; baarish ki sambhavana ${rainChance}% hai.`;
+      answer = `${dayName} ${name} ka forecast ${weatherDescription(weather)} hai. Temperature lagbhag ${min}°C se ${max}°C rahega.${rainChance == null ? ' Rain probability backup forecast mein nahi mili.' : ` Baarish ki sambhavana ${rainChance}% hai.`}`;
     }
     if (thunderForDay >= 40) answer += ` Garaj-bijli ka model signal ${thunderForDay}% tak hai.`;
-    res.json({ answer, place, day: date, rainChance, rainfall, thunderstormProbability: thunderForDay, source: 'Open-Meteo forecast' });
+    res.json({ answer, place, day: date, rainChance, rainfall, thunderstormProbability: thunderForDay, source: data.source || 'Open-Meteo forecast' });
   } catch { res.status(502).json({ error: 'Abhi forecast nahi mil pa raha. Thodi der baad poochhein.' }); }
 });
 

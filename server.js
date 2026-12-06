@@ -9,6 +9,7 @@ import SavedPlace from './server/models/SavedPlace.js';
 import User from './server/models/User.js';
 import AuthSession from './server/models/AuthSession.js';
 import AlertSubscription from './server/models/AlertSubscription.js';
+import WeatherCache from './server/models/WeatherCache.js';
 
 const app = express();
 const root = path.dirname(fileURLToPath(import.meta.url));
@@ -38,7 +39,7 @@ async function start() {
   const indexes = await SavedPlace.collection.indexes();
   if (indexes.some(index => index.name === 'latitude_1_longitude_1')) await SavedPlace.collection.dropIndex('latitude_1_longitude_1');
   await SavedPlace.collection.createIndex({ owner: 1, latitude: 1, longitude: 1 }, { unique: true, name: 'owner_place_unique' });
-  await Promise.all([User.init(), AuthSession.init(), AlertSubscription.init()]);
+  await Promise.all([User.init(), AuthSession.init(), AlertSubscription.init(), WeatherCache.init()]);
   configurePush();
   startAlertMonitor();
   app.listen(port, () => console.log(`Mausam Dost running at http://localhost:${port}`));

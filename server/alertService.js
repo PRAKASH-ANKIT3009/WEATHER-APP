@@ -1,5 +1,6 @@
 import webpush from 'web-push';
 import AlertSubscription from './models/AlertSubscription.js';
+import { getWeatherForecast } from './weatherProvider.js';
 
 let configured = false;
 
@@ -15,14 +16,7 @@ export function configurePush() {
 }
 
 async function fetchHazard(subscription) {
-  const url = new URL('https://api.open-meteo.com/v1/forecast');
-  url.search = new URLSearchParams({
-    latitude: String(subscription.latitude), longitude: String(subscription.longitude), timezone: 'auto', forecast_days: '2',
-    hourly: 'temperature_2m,relative_humidity_2m,precipitation,precipitation_probability,weather_code,thunderstorm_probability,wind_gusts_10m'
-  });
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`Forecast returned ${response.status}`);
-  const forecast = await response.json();
+  const forecast = await getWeatherForecast(subscription.latitude, subscription.longitude, 'C');
   const now = Date.now();
   const nextHours = forecast.hourly.time.map((time, index) => ({ time, index }))
     .filter(item => new Date(item.time).getTime() >= now && new Date(item.time).getTime() < now + 8 * 60 * 60 * 1000);
@@ -69,5 +63,5 @@ export function startAlertMonitor() {
   if (!configured) return;
   const runSafely = () => dispatchAlerts().catch(error => console.error('Alert monitor failed:', error.message));
   setTimeout(runSafely, 20_000).unref();
-  setInterval(runSafely, 10 * 60_000).unref();
+  setInterval(runSafely, 60 * 60_000).unref();
 }

@@ -106,7 +106,7 @@ async function loadWeather(place = currentPlace) {
   if (!place) return false;
   currentPlace = place;
   showMessage('Loading hyperlocal forecast…');
-  const params = new URLSearchParams({ lat: place.latitude, lon: place.longitude, units: ddlUnits.value || 'C' });
+  const params = new URLSearchParams({ lat: place.latitude, lon: place.longitude, units: ddlUnits.value || 'C', tz: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata' });
   try {
     weatherData = await api(`/api/weather?${params}`);
     $('#dvCityCountry').textContent = [place.name, place.admin, place.state, place.country].filter(Boolean).join(', ');
@@ -179,7 +179,8 @@ function renderHourlyForecast() {
     addWeatherElement('p', 'hourly__hour-temp', `${Math.round(weatherData.hourly.temperature_2m[index])}°`, card);
     const rain = document.createElement('small');
     rain.className = 'hourly__rain';
-    rain.textContent = `${weatherData.hourly.precipitation_probability[index] || 0}% rain`;
+    const rainChance = weatherData.hourly.precipitation_probability[index];
+    rain.textContent = rainChance == null ? 'Rain chance unavailable' : `${rainChance}% rain`;
     card.append(rain);
     container.append(card);
   });
@@ -207,25 +208,25 @@ function currentHeatC() {
 
 function renderHealthIndex() {
   const heatC = currentHeatC();
-  const uv = weatherData.current.uv_index ?? weatherData.daily.uv_index_max[0] ?? 0;
+  const uv = weatherData.current.uv_index ?? weatherData.daily.uv_index_max[0];
   const heatUnit = ddlUnits.value === 'F' ? 'F' : 'C';
   const heatValue = heatUnit === 'F' ? heatC * 9 / 5 + 32 : heatC;
   $('#heatIndex').textContent = `${Math.round(heatValue)}°${heatUnit}`;
   $('#heatAdvice').textContent = heatC >= 40 ? 'High heat: rest and hydrate' : heatC >= 32 ? 'Hot: take shade breaks' : 'Heat stress looks lower';
-  $('#uvIndex').textContent = Number(uv).toFixed(1);
-  $('#uvAdvice').textContent = uv >= 8 ? 'Very high: cover up' : uv >= 6 ? 'High: use sun protection' : uv >= 3 ? 'Moderate: limit midday sun' : 'Low UV level';
+  $('#uvIndex').textContent = uv == null ? 'N/A' : Number(uv).toFixed(1);
+  $('#uvAdvice').textContent = uv == null ? 'UV data unavailable from backup forecast' : uv >= 8 ? 'Very high: cover up' : uv >= 6 ? 'High: use sun protection' : uv >= 3 ? 'Moderate: limit midday sun' : 'Low UV level';
   $('#healthHumidity').textContent = `${weatherData.current.relative_humidity_2m}%`;
 }
 
 function renderActivityTip() {
-  const rain = weatherData.daily.precipitation_probability_max[0] || 0;
+  const rain = weatherData.daily.precipitation_probability_max[0];
   const windUnit = weatherData.current_units.wind_speed_10m || '';
   const wind = weatherData.current.wind_speed_10m * (windUnit.includes('mph') || windUnit.includes('mp/h') ? 1.609 : 1);
   const heat = currentHeatC();
   const score = Math.max(8, Math.round(92 - Math.min(45, rain * 0.55) - Math.min(24, Math.max(0, wind - 15) * 1.2) - (heat > 38 ? 18 : 0)));
   $('#activityScore').textContent = `${score}/100`;
   $('#activityTitle').textContent = score >= 72 ? 'A lovely time to head out' : score >= 45 ? 'A short outing could work' : 'Make it a cozy day';
-  $('#activityText').textContent = rain >= 55 ? 'Rain is likely today. Carry an umbrella and keep your plans flexible.' : heat >= 40 ? 'High heat is possible. Avoid strenuous outdoor activity in the hottest hours.' : wind >= 28 ? 'It may feel breezy. Choose a sheltered route and bring a light layer.' : score >= 72 ? 'Conditions look comfortable for a walk, errands or an outdoor break.' : 'Check the hourly outlook for a more comfortable time to head out.';
+  $('#activityText').textContent = rain == null ? 'Rain probability is unavailable in this backup forecast. Check the sky and carry an umbrella if needed.' : rain >= 55 ? 'Rain is likely today. Carry an umbrella and keep your plans flexible.' : heat >= 40 ? 'High heat is possible. Avoid strenuous outdoor activity in the hottest hours.' : wind >= 28 ? 'It may feel breezy. Choose a sheltered route and bring a light layer.' : score >= 72 ? 'Conditions look comfortable for a walk, errands or an outdoor break.' : 'Check the hourly outlook for a more comfortable time to head out.';
 }
 
 function renderPlanner() {
@@ -236,17 +237,17 @@ function renderPlanner() {
   const windFactor = windUnit.includes('mph') || windUnit.includes('mp/h') ? 1.609 : 1;
   const tempIsF = (weatherData.hourly_units.temperature_2m || '').includes('F');
   const opportunities = hourly.time.map((time, index) => ({ time, index, ms: new Date(time).getTime() }))
-    .filter(row => row.time.startsWith(today) && row.ms >= now && (hourly.precipitation_probability[row.index] || 0) < 30 && (hourly.uv_index[row.index] || 0) < 8 && (hourly.wind_speed_10m[row.index] || 0) * windFactor < 30 && (tempIsF ? ((hourly.apparent_temperature[row.index] - 32) * 5 / 9) : hourly.apparent_temperature[row.index] || 0) < 38)
+    .filter(row => row.time.startsWith(today) && row.ms >= now && hourly.precipitation_probability[row.index] != null && hourly.uv_index[row.index] != null && hourly.precipitation_probability[row.index] < 30 && hourly.uv_index[row.index] < 8 && (hourly.wind_speed_10m[row.index] || 0) * windFactor < 30 && (tempIsF ? ((hourly.apparent_temperature[row.index] - 32) * 5 / 9) : hourly.apparent_temperature[row.index] || 0) < 38)
     .slice(0, 4);
   const container = $('#plannerWindows');
   container.replaceChildren();
   if (!opportunities.length) {
-    const text = document.createElement('p'); text.textContent = 'No clearly comfortable window in the remaining forecast. Check again later.'; container.append(text); return;
+    const text = document.createElement('p'); text.textContent = weatherData.hourly.uv_index.every(value => value == null) ? 'Outdoor comfort details are incomplete in the backup forecast. Check local conditions before planning.' : 'No clearly comfortable window in the remaining forecast. Check again later.'; container.append(text); return;
   }
   opportunities.forEach(row => {
     const item = document.createElement('div'); item.className = 'planner-window';
     const time = document.createElement('strong'); time.textContent = new Date(row.time).toLocaleTimeString([], { hour: 'numeric' });
-    const detail = document.createElement('span'); detail.textContent = `Rain ${hourly.precipitation_probability[row.index] || 0}% · ${Math.round(hourly.temperature_2m[row.index])}°`;
+    const detail = document.createElement('span'); detail.textContent = `Rain ${hourly.precipitation_probability[row.index] ?? 'N/A'}% · ${Math.round(hourly.temperature_2m[row.index])}°`;
     item.append(time, detail); container.append(item);
   });
 }
@@ -257,24 +258,26 @@ function renderFarmerAdvice() {
   const task = $('#farmTask').value;
   const hourly = weatherData.hourly;
   const next = hourly.time.map((time, index) => ({ time, index })).filter(item => new Date(item.time).getTime() >= Date.now()).slice(0, 36);
-  const rainChance = Math.max(0, ...next.map(item => hourly.precipitation_probability[item.index] || 0));
+  const rainChanceValues = next.map(item => hourly.precipitation_probability[item.index]).filter(Number.isFinite);
+  const rainChance = rainChanceValues.length ? Math.max(...rainChanceValues) : null;
   const precipFactor = (weatherData.hourly_units.precipitation || '').includes('inch') ? 25.4 : 1;
   const et0Factor = (weatherData.hourly_units.et0_fao_evapotranspiration || '').includes('inch') ? 25.4 : 1;
   const windFactor = ((weatherData.hourly_units.wind_speed_10m || '').includes('mph') || (weatherData.hourly_units.wind_speed_10m || '').includes('mp/h')) ? 1.609 : 1;
   const rainAmount = next.reduce((sum, item) => sum + (hourly.precipitation[item.index] || 0) * precipFactor, 0);
   const et0 = next.reduce((sum, item) => sum + (hourly.et0_fao_evapotranspiration[item.index] || 0) * et0Factor, 0);
+  const et0Available = next.some(item => Number.isFinite(hourly.et0_fao_evapotranspiration[item.index]));
   const wind = Math.max(0, ...next.map(item => (hourly.wind_speed_10m[item.index] || 0) * windFactor));
   let advice;
   if (task === 'irrigation') {
     advice = rainAmount >= 5 || rainChance >= 65
       ? `Rain is possible (${rainChance}%, model total about ${rainAmount.toFixed(1)} mm). Consider checking the field before irrigating ${crop === 'general' ? 'the crop' : crop}.`
-      : `Forecast rain is low (${rainChance}%). Model ET₀ is about ${et0.toFixed(1)} mm over the next 36 hours; check soil moisture before planning irrigation.`;
+      : rainChance == null || !et0Available ? `Rain probability or ET₀ is unavailable in this backup forecast. Check soil moisture and local advisories before irrigating ${crop === 'general' ? 'the crop' : crop}.` : `Forecast rain is low (${rainChance}%). Model ET₀ is about ${et0.toFixed(1)} mm over the next 36 hours; check soil moisture before planning irrigation.`;
   } else if (task === 'spraying') {
-    advice = rainChance >= 30 || wind >= 15
+    advice = rainChance == null ? 'Rain probability is unavailable in this backup forecast. Check local conditions and the product label before spraying.' : rainChance >= 30 || wind >= 15
       ? `Rain chance is ${rainChance}% and wind may reach ${Math.round(wind)} km/h. Conditions may wash off or drift spray; consider postponing and check the product label.`
       : `The next 36-hour rain and wind outlook looks calmer. Spray only if the crop and product label allow it.`;
   } else {
-    advice = rainAmount >= 2 || rainChance >= 40
+    advice = rainChance == null ? 'Rain probability is unavailable in this backup forecast. Check local conditions and crop readiness before harvesting.' : rainAmount >= 2 || rainChance >= 40
       ? `Rain is possible (${rainChance}%, about ${rainAmount.toFixed(1)} mm). Consider delaying harvest or drying until a drier window.`
       : `The next 36-hour outlook is comparatively dry. Check crop maturity and local field conditions before harvesting.`;
   }
@@ -287,7 +290,7 @@ async function askHindiAssistant(event) {
   button.disabled = true;
   $('#assistantAnswer').textContent = 'Forecast dekh raha hoon…';
   try {
-    const result = await api('/api/assistant', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: $('#assistantQuestion').value, place: currentPlace }) });
+    const result = await api('/api/assistant', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: $('#assistantQuestion').value, place: currentPlace, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata' }) });
     $('#assistantAnswer').textContent = result.answer;
   } catch (error) { $('#assistantAnswer').textContent = error.message; }
   finally { button.disabled = false; }
