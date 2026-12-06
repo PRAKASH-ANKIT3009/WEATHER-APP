@@ -29,11 +29,13 @@
         <img class="header__logo" src="/assets/images/logo.svg" alt="Weather Now Home" width="197" height="40">
       </a>
 
-      <select class="dropdown header__dropdown" name="units" id="ddlUnits">
-        <option value="">Units</option>
-        <option value="C">&deg;C</option>
-        <option value="F">&deg;F</option>
-      </select>
+      <label class="unit-control" for="ddlUnits">
+        <span class="unit-control__label"><span aria-hidden="true">⚙</span> Units</span>
+        <select class="dropdown header__dropdown" name="units" id="ddlUnits" aria-label="Temperature units">
+          <option value="C">Celsius (°C)</option>
+          <option value="F">Fahrenheit (°F)</option>
+        </select>
+      </label>
       <button id="btnInstall" class="small-button" type="button" hidden>Install app</button>
       <div class="auth-controls">
         <span id="authStatus" class="auth-status">Checking account…</span>
@@ -76,7 +78,7 @@
     </section>
 
     <section class="saved-panel" aria-labelledby="savedTitle">
-      <div class="saved-panel__heading"><h2 id="savedTitle">Saved places</h2><span>Stored in MongoDB</span></div>
+      <div class="saved-panel__heading"><h2 id="savedTitle">Saved places</h2><span class="saved-panel__storage" aria-label="Saved places cloud storage"><i aria-hidden="true">✓</i><span>MongoDB cloud sync</span></span></div>
       <div id="savedCities" class="saved-panel__list">Loading saved places…</div>
     </section>
 
@@ -91,14 +93,14 @@
           </div>
           <div class="current__info">
             <img class="current__icon" src="/assets/images/icon-sunny.webp" alt="" width="320" height="320">
-            <div class="current__temp"><span id="dvCurrTemp">20</span>&deg;</div>
+            <div class="current__temp"><span id="dvCurrTemp">20°C</span></div>
           </div>
         </div>
 
         <div class="current__conditions">
           <div class="block current__condition">
             <p class="current__condition-title">Feels Like</p>
-            <p class="current__condition-value"><span id="pFeelsLike"></span>&deg;</p>
+            <p class="current__condition-value"><span id="pFeelsLike"></span></p>
           </div>
           <div class="block current__condition">
             <p class="current__condition-title">Humidity</p>
@@ -113,6 +115,7 @@
             <p id="pPrecipitation" class="current__condition-value"></p>
           </div>
         </div>
+        <div class="report-actions"><button id="btnShareForecast" class="small-button" type="button">Share forecast</button><button id="btnPrintForecast" class="small-button" type="button">Print / Save PDF</button></div>
 
       </section>
 
@@ -127,10 +130,11 @@
           <div id="dvForecastDay6" class="block daily__day"></div>
           <div id="dvForecastDay7" class="block daily__day"></div>
         </div>
-        <article class="activity-tip block">
-          <span class="activity-tip__icon">✳</span>
-          <div><p class="activity-tip__eyebrow">WEATHER AWARENESS</p><h3 id="activityTitle">Plan your day with the forecast</h3><p id="activityText">Search for a city to get an outdoor activity tip.</p></div>
-          <strong id="activityScore" class="activity-tip__score">--/100</strong>
+        <article class="activity-tip block" aria-labelledby="awarenessTitle">
+          <div class="awareness-head"><span class="activity-tip__icon">✳</span><div class="awareness-heading"><p id="awarenessKicker" class="activity-tip__eyebrow">WEATHER AWARENESS</p><h3 id="awarenessTitle">Make a weather-smart plan</h3></div><label class="section-language-picker awareness-language"><span class="visually-hidden">Weather awareness language</span><select id="awarenessLanguage" aria-label="Weather awareness language"><option value="en">English</option><option value="hi">हिन्दी</option></select></label><strong id="activityScore" class="activity-tip__score">--/100</strong></div>
+          <p id="activityText" class="awareness-summary">Choose a location. The score and advice will use its forecast.</p>
+          <div class="awareness-how"><span id="awarenessHowTitle">How to use this</span><p id="awarenessHowText">Check the score, read today’s main weather factor, then use the hourly forecast to choose a safer time. Conditions can change, so check again before leaving.</p></div>
+          <div class="awareness-legend"><span><i class="awareness-dot awareness-dot--good"></i><b id="awarenessGood">70–100 · Better window</b></span><span><i class="awareness-dot awareness-dot--mid"></i><b id="awarenessMid">40–69 · Plan with care</b></span><span><i class="awareness-dot awareness-dot--low"></i><b id="awarenessLow">0–39 · Consider changing plans</b></span></div>
         </article>
       </section>
 
@@ -175,51 +179,112 @@
     </div>
 
     <section class="feature-grid" aria-label="Weather tools">
-      <article class="feature-card block">
-        <div class="feature-heading"><div><p class="feature-kicker">HEALTH & WEATHER INDEX</p><h2>Take care outside</h2></div><span>✳</span></div>
+      <article class="feature-card health-card block" aria-labelledby="healthTitle">
+        <div class="feature-heading"><div><p id="healthKicker" class="feature-kicker">HEALTH & WEATHER INDEX</p><h2 id="healthTitle">Take care outside</h2></div><label class="section-language-picker"><span class="visually-hidden">Health index language</span><select id="healthLanguage" aria-label="Health index language"><option value="en">English</option><option value="hi">हिन्दी</option></select></label></div>
         <div class="health-metrics">
-          <div><small>HEAT INDEX</small><strong id="heatIndex">--°</strong><span id="heatAdvice">Awaiting forecast</span></div>
-          <div><small>UV INDEX</small><strong id="uvIndex">--</strong><span id="uvAdvice">Awaiting forecast</span></div>
-          <div><small>HUMIDITY</small><strong id="healthHumidity">--%</strong><span>Relative humidity</span></div>
+          <div><small id="heatLabel">HEAT INDEX</small><strong id="heatIndex">--°</strong><span id="heatAdvice">Awaiting forecast</span></div>
+          <div><small id="uvLabel">UV INDEX</small><strong id="uvIndex">--</strong><span id="uvAdvice">Awaiting forecast</span></div>
+          <div><small id="humidityLabel">HUMIDITY</small><strong id="healthHumidity">--%</strong><span id="humidityCaption">Relative humidity</span></div>
+          <div id="airQualityCard" class="aqi-metric" data-aqi-level="unknown"><small id="aqiLabel">AIR QUALITY · US AQI</small><strong id="airQualityIndex">--</strong><b id="airQualityCategory">Choose a place</b><span id="airQualityLocation">AQI for selected location</span><span id="airQualityAdvice">AQI 0–50 is generally considered Good.</span></div>
         </div>
-        <p class="feature-footnote">Guidance is informational. Heat index assumes shade; direct sun can increase heat stress.</p>
+        <p id="healthFootnote" class="feature-footnote">Use this as a quick check before outdoor activity. AQI is a model estimate, not a nearby monitor reading.</p>
+      </article>
+
+
+
+      <article class="feature-card planner-card block" aria-labelledby="plannerTitle">
+        <div class="feature-heading"><div><p id="plannerKicker" class="feature-kicker">SMART DAILY PLANNER</p><h2 id="plannerTitle">Plan your best day out</h2><p id="plannerSubtitle" class="planner-subtitle">Compare the coming forecast for travel and outdoor plans.</p></div><label class="section-language-picker"><span class="visually-hidden">Planner language</span><select id="plannerLanguage" aria-label="Planner language"><option value="en">English</option><option value="hi">हिन्दी</option></select></label></div>
+        <div class="planner-location"><span>⌖</span><div><small id="plannerPlaceLabel">FORECAST LOCATION</small><strong id="plannerPlace">Choose a location above</strong></div></div>
+        <label class="planner-activity-label"><span id="plannerActivityLabel">What are you planning?</span><select id="plannerActivity"><option value="travel">Travel / commute</option><option value="outing">Outdoor outing</option><option value="errands">Errands / market visit</option><option value="walk">Walk / exercise</option></select></label>
+        <div id="plannerSummary" class="planner-summary"><span class="planner-summary__icon">◷</span><div><small id="plannerSummaryLabel">BEST UPCOMING WINDOW</small><strong id="plannerBestDate">Choose a location to compare forecast days</strong><p id="plannerBestReason">The planner will rank the next seven days using rain, wind, heat and UV.</p></div></div>
+        <div id="plannerWindows" class="planner-windows"><p>Choose a location to compare the next seven forecast days.</p></div>
+        <p id="plannerFootnote" class="feature-footnote">A forecast-based planning aid, not a travel guarantee. Check local alerts and recheck conditions before you leave.</p>
+      </article>
+
+      <article class="feature-card farmer-card block">
+        <div class="feature-heading"><div><p id="farmKicker" class="feature-kicker">FARMER WEATHER ASSISTANT</p><h2 id="farmHeading">Plan field work</h2><p id="farmSubtitle" class="farmer-subtitle">Simple weather guidance for your next farm task.</p></div><label class="farm-language-picker"><span id="farmLanguageLabel">LANGUAGE</span><select id="farmLanguage" aria-label="Farmer assistant language"><option value="en">English</option><option value="hi">हिन्दी</option></select></label></div>
+        <div class="farmer-location"><span id="farmLocationLabel">FIELD LOCATION</span><strong id="farmLocation">Choose a place above</strong></div>
+        <div class="farm-controls">
+          <label><span id="farmCropLabel">01 · What are you growing?</span><select id="farmCrop"><option value="general">General crop</option><option value="rice">Rice / paddy</option><option value="wheat">Wheat</option><option value="maize">Maize / corn</option><option value="vegetables">Mixed vegetables</option><option value="pulses">Pulses / lentils</option><option value="chickpea">Chickpea / gram</option><option value="mustard">Mustard</option><option value="soybean">Soybean</option><option value="cotton">Cotton</option><option value="sugarcane">Sugarcane</option><option value="potato">Potato</option><option value="tomato">Tomato</option></select></label>
+          <label><span id="farmStageLabel">02 · Current growth stage</span><select id="farmStage"><option value="establishment">Sowing / establishment</option><option value="vegetative">Growing leaves and stems</option><option value="flowering">Flowering / fruiting</option><option value="maturity">Maturity / near harvest</option></select></label>
+          <label class="farm-task-field"><span id="farmTaskLabel">03 · What do you plan to do?</span><select id="farmTask"><option value="irrigation">Water / irrigate</option><option value="spraying">Spray crop protection</option><option value="harvesting">Harvest / cut crop</option></select></label>
+        </div>
+        <div class="farm-weather-signals" aria-label="Forecast indicators"><div><span id="farmRainLabel">Rain chance · 24h</span><strong id="farmRainSignal">—</strong></div><div><span id="farmWindLabel">Wind · 24h peak</span><strong id="farmWindSignal">—</strong></div><div><span id="farmRainAmountLabel">Rain estimate · 36h</span><strong id="farmRainAmountSignal">—</strong></div></div>
+        <div id="farmAdvice" class="farm-advice" data-risk="neutral" role="status" aria-live="polite"><span id="farmAdviceIcon" class="farm-advice__icon">☀</span><div><p id="farmAdviceLabel" class="farm-advice__label">FIELD GUIDANCE</p><h3 id="farmAdviceTitle">Choose a location to begin</h3><p id="farmAdviceText">Select a place above, then pick your crop, growth stage and planned task.</p></div></div>
+        <p id="farmDisclaimer" class="feature-footnote">Weather-based general guidance only. Check soil moisture, crop condition, product labels and local agriculture advisories before acting.</p>
+      </article>
+
+      <article class="crop-advisor-card block">
+        <div class="crop-advisor-heading">
+          <div><p id="cropAdvisorKicker" class="feature-kicker">SOIL + CROP INTELLIGENCE</p><h2 id="cropAdvisorHeading">Find a better crop fit</h2><p id="cropAdvisorSubtitle">Use your location and soil-test details to shape a practical crop plan.</p></div>
+          <label class="crop-advisor-language"><span id="cropAdvisorLanguageLabel">LANGUAGE</span><select id="cropAdvisorLanguage" aria-label="Crop advisor language"><option value="en">English</option><option value="hi">हिन्दी</option></select></label>
+        </div>
+        <div class="crop-advisor-location"><span id="cropAdvisorLocationLabel">SELECTED LOCATION</span><strong id="cropAdvisorLocation">Choose a location above</strong></div>
+        <div class="crop-advisor-controls">
+          <label><span id="advisorCropLabel">Crop to assess</span><select id="advisorCrop"><option value="rice">Rice / paddy</option><option value="wheat">Wheat</option><option value="maize">Maize</option><option value="vegetables">Vegetables</option><option value="pulses">Pulses</option><option value="chickpea">Chickpea / gram</option><option value="mustard">Mustard</option><option value="soybean">Soybean</option><option value="cotton">Cotton</option><option value="sugarcane">Sugarcane</option><option value="potato">Potato</option><option value="tomato">Tomato</option></select></label>
+          <label><span id="advisorSoilLabel">Soil texture (soil test / field knowledge)</span><select id="advisorSoil"><option value="unknown">Not sure / not tested</option><option value="loam">Loam / loamy</option><option value="sandy">Sandy</option><option value="clay">Clay / heavy</option><option value="black">Black cotton soil</option><option value="alluvial">Alluvial / river plain</option></select></label>
+          <label><span id="advisorPhLabel">Soil pH (optional soil-test value)</span><input id="advisorPh" type="number" min="3" max="10" step="0.1" placeholder="e.g. 6.8"></label>
+          <label><span id="advisorStateLabel">Mandi state</span><input id="advisorState" type="text" maxlength="80" placeholder="Auto-filled from location"></label>
+          <label><span id="advisorDistrictLabel">Mandi district</span><input id="advisorDistrict" type="text" maxlength="80" placeholder="Auto-filled from location"></label>
+          <label class="advisor-issue-field"><span id="advisorIssueLabel">What do you observe in the crop?</span><select id="advisorIssue"><option value="none">No visible issue</option><option value="sucking-pest">Small insects / curling leaves</option><option value="caterpillar">Caterpillars / chewed leaves</option><option value="leaf-spots">Leaf spots / fungus suspected</option><option value="weeds">Weeds</option><option value="yellowing">Yellowing / weak growth</option></select></label>
+        </div>
+        <button id="btnCropPlan" class="crop-advisor-button" type="button">Build my crop plan</button>
+        <p id="cropAdvisorStatus" class="crop-advisor-status" role="status" aria-live="polite">Choose a location and soil profile to get started.</p>
+        <div class="crop-advisor-results">
+          <section class="crop-result-panel"><p id="cropFitLabel" class="feature-kicker">SOIL + SEASON FIT</p><h3 id="cropFitTitle">Your crop assessment will appear here</h3><p id="cropFitText">The result uses your selected location, broad seasonal timing and soil details you provide.</p><p id="cropStageTip" class="crop-stage-tip"></p></section>
+          <section class="crop-result-panel"><p id="cropAlternativesLabel" class="feature-kicker">OTHER CROPS TO CONSIDER</p><div id="cropAlternatives" class="crop-alternatives">Add soil details for a more useful comparison.</div></section>
+          <section class="crop-result-panel crop-protection-panel"><p id="cropProtectionLabel" class="feature-kicker">CROP HEALTH · SAFE FIRST STEPS</p><h3 id="cropProtectionTitle">No issue selected</h3><p id="cropProtectionText">Choose what you see in the crop for basic next steps.</p></section>
+          <section class="crop-result-panel crop-price-panel"><p id="cropPriceLabel" class="feature-kicker">NEARBY MANDI · AGMARKNET</p><h3 id="cropPriceTitle">Reported modal price</h3><div id="cropPriceData" class="crop-price-data">Market data will appear when configured.</div><p id="cropPriceOutlook" class="crop-price-outlook">Future prices are uncertain; this section only shows a recent-data trend when enough mandi records are available.</p></section>
+        </div>
+        <p id="cropAdvisorDisclaimer" class="feature-footnote">Soil match is indicative, not a soil-lab result. No pesticide or fertilizer dosage is prescribed. Confirm with a soil test, local KVK/agriculture officer and registered product labels. Mandi prices are reported past transactions, not guaranteed future prices.</p>
       </article>
 
       <article class="feature-card block">
-        <div class="feature-heading"><div><p class="feature-kicker">SMART DAILY PLANNER</p><h2>Good windows today</h2></div><span>◷</span></div>
-        <div id="plannerWindows" class="planner-windows"><p>Choose a location to find comfortable hours.</p></div>
+        <div class="feature-heading"><div><p class="feature-kicker">MULTILINGUAL WEATHER ASSISTANT</p><h2>Ask about the weather</h2></div><span>🌐</span></div>
+        <div class="assistant-tools">
+          <label for="assistantLanguage">Your language<select id="assistantLanguage">
+            <option value="hi" data-speech="hi-IN" data-placeholder="कल सीतामढ़ी में बारिश होगी क्या?">हिन्दी</option>
+            <option value="en" data-speech="en-IN" data-placeholder="Will it rain in Sitamarhi tomorrow?">English</option>
+            <option value="bn" data-speech="bn-IN" data-placeholder="আগামীকাল সীতামাঢ়িতে কি বৃষ্টি হবে?">বাংলা</option>
+            <option value="ta" data-speech="ta-IN" data-placeholder="நாளை சென்னையில் மழை பெய்யுமா?">தமிழ்</option>
+            <option value="te" data-speech="te-IN" data-placeholder="రేపు సీతామఢిలో వర్షం పడుతుందా?">తెలుగు</option>
+            <option value="mr" data-speech="mr-IN" data-placeholder="उद्या सीतामढी येथे पाऊस पडेल का?">मराठी</option>
+          </select></label>
+          <button id="btnAssistantVoice" class="small-button" type="button" aria-label="Ask by voice">🎙 Speak</button>
+          <button id="btnAssistantSpeak" class="small-button" type="button" disabled aria-label="Listen to answer">🔊 Listen</button>
+        </div>
+        <form id="assistantForm" class="assistant-form"><input id="assistantQuestion" placeholder="कल सीतामढ़ी में बारिश होगी क्या?" aria-label="Weather question"><button type="submit">Ask</button></form>
+        <p id="assistantVoiceStatus" class="assistant-voice-status" aria-live="polite">Type a question, or tap Speak and allow microphone access.</p>
+        <p id="assistantAnswer" class="assistant-answer" aria-live="polite">Choose a language, then ask about today, tomorrow, or the day after.</p>
       </article>
 
-      <article class="feature-card block">
-        <div class="feature-heading"><div><p class="feature-kicker">FARMER WEATHER ASSISTANT</p><h2>Plan field work</h2></div><span>⌁</span></div>
-        <div class="farm-controls"><label>Crop<select id="farmCrop"><option value="general">General crop</option><option value="rice">Rice / paddy</option><option value="wheat">Wheat</option><option value="maize">Maize</option><option value="vegetables">Vegetables</option></select></label><label>Task<select id="farmTask"><option value="irrigation">Irrigation</option><option value="spraying">Spraying</option><option value="harvesting">Harvesting</option></select></label></div>
-        <div id="farmAdvice" class="farm-advice">Choose a location to see a forecast-based suggestion.</div>
-        <p class="feature-footnote">General guidance only; check local advisories and crop conditions before acting.</p>
-      </article>
-
-      <article class="feature-card block">
-        <div class="feature-heading"><div><p class="feature-kicker">HINDI WEATHER ASSISTANT</p><h2>Poochho mausam</h2></div><span>अ</span></div>
-        <form id="assistantForm" class="assistant-form"><input id="assistantQuestion" placeholder="Kal Sitamarhi / सीतामढ़ी में बारिश होगी क्या?" aria-label="Weather question"><button type="submit">Ask</button></form>
-        <p id="assistantAnswer" class="assistant-answer">Hindi mein aaj ya kal ka forecast poochhein.</p>
-      </article>
-
-      <article class="feature-card block">
-        <div class="feature-heading"><div><p class="feature-kicker">PERSONALIZED ALERTS</p><h2>Rain & storm alerts</h2></div><span>♧</span></div>
-        <p class="alert-place" id="alertPlace">Select a location first.</p>
-        <label class="alert-threshold">Rain alert from <select id="alertThreshold"><option value="60">60% chance</option><option value="75" selected>75% chance</option><option value="90">90% chance</option></select></label>
-        <button id="btnAlerts" class="feature-button" type="button" disabled>Enable alerts for this place</button>
-        <p id="alertStatus" class="feature-footnote">Forecast alerts need browser permission and VAPID setup.</p>
+      <article class="feature-card alerts-card block" aria-labelledby="alertsTitle">
+        <div class="alerts-card__topline"><div><p id="alertsKicker" class="feature-kicker">PERSONALIZED WEATHER WATCH</p><h2 id="alertsTitle">Your weather watch</h2><p id="alertsIntro" class="alerts-card__intro">A quiet lookout for the weather risks that matter at your selected place.</p></div><label class="section-language-picker alerts-language"><span class="visually-hidden">Alert language</span><select id="alertsLanguage" aria-label="Alert language"><option value="en">English</option><option value="hi">हिन्दी</option></select></label><span class="alerts-card__emblem" aria-hidden="true">✳</span></div>
+        <div class="alerts-card__status" id="alertVisualStatus" data-state="setup"><i></i><span id="alertVisualStatusText">Sign in to enable alerts</span><b id="alertStatusTime">SCHEDULED · NEXT 8 HOURS</b></div>
+        <div class="alerts-card__place"><span class="alerts-card__place-icon" aria-hidden="true">⌖</span><div><small id="alertsPlaceLabel">WATCHING LOCATION</small><strong class="alert-place" id="alertPlace">Select a location first.</strong></div><span id="alertsPlaceTag" class="alerts-card__place-tag">ACCOUNT + BROWSER</span></div>
+        <div class="alerts-card__section-heading"><div><small id="alertsWhat">WHAT WE WATCH</small><span id="alertsSchedule">Scheduled checks about every 10 minutes</span></div><span id="alertsSignals">4 signals</span></div>
+        <div class="alerts-signal-grid" aria-label="Weather signals monitored">
+          <div class="alerts-signal alerts-signal--rain"><span>☂</span><div><strong id="alertRainTitle">Heavy rain</strong><small id="alertRainRule">75% chance + 5 mm</small></div><b>01</b></div>
+          <div class="alerts-signal alerts-signal--storm"><span>ϟ</span><div><strong id="alertStormTitle">Thunderstorm</strong><small id="alertStormRule">Storm probability ≥ 55%</small></div><b>02</b></div>
+          <div class="alerts-signal alerts-signal--wind"><span>↗</span><div><strong id="alertWindTitle">Strong gusts</strong><small id="alertWindRule">Wind gusts ≥ 65 km/h</small></div><b>03</b></div>
+          <div class="alerts-signal alerts-signal--heat"><span>☀</span><div><strong id="alertHeatTitle">High heat</strong><small id="alertHeatRule">40°C + humidity ≥ 40%</small></div><b>04</b></div>
+        </div>
+        <div class="alerts-card__controls"><label class="alert-threshold" for="alertThreshold"><span><strong id="alertRainSensitivity">Rain sensitivity</strong><small id="alertRainSensitivityHint">Send a rain alert from this chance</small></span><select id="alertThreshold"><option value="60">60%</option><option value="75" selected>75%</option><option value="90">90%</option></select></label><p id="alertThresholdNote" class="alerts-card__threshold-note">A lower threshold catches more rain events. Storm, wind and heat rules stay on.</p></div>
+        <button id="btnAlerts" class="alerts-card__button feature-button" type="button" disabled><span class="alerts-button-icon">◉</span><span id="btnAlertsLabel">Enable weather watch</span><b>→</b></button>
+        <p id="alertStatus" class="alerts-card__message" role="status" aria-live="polite">Sign in, choose a place, and allow browser notifications to activate your watch.</p>
+        <details class="alert-history"><summary><span id="alertHistoryTitle">Recent alert activity</span><span id="alertHistoryCount">Account history</span></summary><ul id="alertHistory"><li>Sign in to view alert history.</li></ul></details>
+        <p id="alertDisclaimer" class="alerts-card__footnote">Forecast-based notifications are estimates, not official emergency warnings. Your browser must allow notifications. GitHub’s scheduled checks and free hosting can be delayed.</p>
       </article>
 
       <article class="feature-card radar-card block">
-        <div class="feature-heading"><div><p class="feature-kicker">LIVE RAIN RADAR</p><h2>Recent rain around this location</h2></div><button id="btnRadarRefresh" class="small-button" type="button">Refresh</button></div>
+        <div class="feature-heading"><div><p id="radarKicker" class="feature-kicker">LIVE RAIN RADAR</p><h2 id="radarTitle">Recent rain around this location</h2></div><div class="radar-heading-actions"><label class="section-language-picker"><span class="visually-hidden">Radar language</span><select id="radarLanguage" aria-label="Radar language"><option value="en">English</option><option value="hi">हिन्दी</option></select></label><button id="btnRadarRefresh" class="small-button" type="button">Refresh</button></div></div>
         <div id="radarMap" class="radar-map" role="img" aria-label="Recent weather radar map"></div>
         <div class="radar-controls"><button id="btnRadarPlay" type="button">▶ Play</button><input id="radarFrame" type="range" min="0" max="0" value="0" aria-label="Radar time"><span id="radarTime">Loading radar…</span></div>
-        <p class="feature-footnote">Radar shows recent observations only; the forecast panels show expected rain. <a href="https://www.rainviewer.com/" target="_blank" rel="noreferrer">Radar by RainViewer</a> · Map © OpenStreetMap.</p>
+        <p id="radarFootnote" class="feature-footnote">Radar shows recent observations only; forecast panels show expected rain. <a href="https://www.rainviewer.com/" target="_blank" rel="noreferrer">Radar by RainViewer</a> · Map © OpenStreetMap.</p>
       </article>
 
       <article class="feature-card history-card block">
-        <div class="feature-heading"><div><p class="feature-kicker">HISTORICAL ANALYTICS</p><h2>Weather patterns</h2></div><select id="historyRange" aria-label="History period"><option value="7">7 days</option><option value="30" selected>30 days</option><option value="season">This season</option></select></div>
+        <div class="feature-heading"><div><p id="historyKicker" class="feature-kicker">HISTORICAL ANALYTICS</p><h2 id="historyTitle">Weather patterns</h2></div><div class="history-heading-actions"><label class="section-language-picker"><span class="visually-hidden">History language</span><select id="historyLanguage" aria-label="History language"><option value="en">English</option><option value="hi">हिन्दी</option></select></label><select id="historyRange" aria-label="History period"><option value="7">7 days</option><option value="30" selected>30 days</option><option value="season">This season</option></select></div></div>
         <div id="historySummary" class="history-summary">Choose a location to compare temperature and rainfall.</div>
         <canvas id="historyChart" height="210" aria-label="Temperature and rainfall history chart"></canvas>
         <p id="historySource" class="feature-footnote">Model-based reanalysis can be delayed by several days.</p>

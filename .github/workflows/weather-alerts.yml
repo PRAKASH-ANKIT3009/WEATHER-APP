@@ -1,0 +1,24 @@
+name: Weather push alerts
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '*/10 * * * *'
+
+jobs:
+  dispatch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Dispatch forecast alerts
+        env:
+          ALERT_CRON_URL: ${{ secrets.ALERT_CRON_URL }}
+          ALERT_CRON_SECRET: ${{ secrets.ALERT_CRON_SECRET }}
+        run: |
+          if [ -z "$ALERT_CRON_URL" ] || [ -z "$ALERT_CRON_SECRET" ]; then
+            echo "Set ALERT_CRON_URL and ALERT_CRON_SECRET in GitHub Actions secrets."
+            exit 1
+          fi
+          curl --fail --silent --show-error --max-time 180 \
+            --request POST \
+            --header "Authorization: Bearer $ALERT_CRON_SECRET" \
+            "$ALERT_CRON_URL"

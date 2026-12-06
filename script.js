@@ -6,6 +6,12 @@ const btnSearch = $('#btnSearch');
 const message = $('#appMessage');
 const searchResults = $('#searchResults');
 const savedCities = $('#savedCities');
+const assistantLanguage = $('#assistantLanguage');
+const assistantQuestion = $('#assistantQuestion');
+const assistantVoiceButton = $('#btnAssistantVoice');
+const assistantSpeakButton = $('#btnAssistantSpeak');
+const assistantVoiceStatus = $('#assistantVoiceStatus');
+const assistantAnswer = $('#assistantAnswer');
 
 let currentPlace = null;
 let weatherData = null;
@@ -16,21 +22,44 @@ let radarFrames = [];
 let radarHost = '';
 let radarTimer = null;
 let pushRegistration = null;
+let assistantRecognition = null;
+let assistantRecognitionActive = false;
+let lastAssistantAnswer = '';
+
+const assistantLanguages = {
+  hi: { speech: 'hi-IN', placeholder: 'कल सीतामढ़ी में बारिश होगी क्या?' },
+  en: { speech: 'en-IN', placeholder: 'Will it rain in Sitamarhi tomorrow?' },
+  bn: { speech: 'bn-IN', placeholder: 'আগামীকাল সীতামাঢ়িতে কি বৃষ্টি হবে?' },
+  ta: { speech: 'ta-IN', placeholder: 'நாளை சென்னையில் மழை பெய்யுமா?' },
+  te: { speech: 'te-IN', placeholder: 'రేపు సీతామఢిలో వర్షం పడుతుందా?' },
+  mr: { speech: 'mr-IN', placeholder: 'उद्या सीतामढी येथे पाऊस पडेल का?' }
+};
 let pushSubscription = null;
 let historyData = null;
+let cropPlanHasRun = false;
 let currentUser = null;
 let authMode = 'login';
 let alertSaved = false;
+let alertSetupAvailable = null;
 let deferredInstallPrompt = null;
+let airQualityRequest = 0;
 
 window.addEventListener('beforeinstallprompt', event => {
   event.preventDefault();
   deferredInstallPrompt = event;
   $('#btnInstall').hidden = false;
 });
+// Keep a manual installation entry point available on browsers that do not
+// emit beforeinstallprompt (Safari, Firefox, and some desktop configurations).
+$('#btnInstall').hidden = false;
 
 $('#btnInstall').addEventListener('click', async () => {
-  if (!deferredInstallPrompt) return;
+  if (!deferredInstallPrompt) {
+    showMessage(location.protocol !== 'https:' && location.hostname !== 'localhost'
+      ? 'Install needs a secure HTTPS website.'
+      : 'Browser menu (⋮) → Install app / Add to Home screen. If this button is already showing, use the browser menu to install.');
+    return;
+  }
   deferredInstallPrompt.prompt();
   await deferredInstallPrompt.userChoice;
   deferredInstallPrompt = null;
@@ -44,21 +73,57 @@ window.addEventListener('appinstalled', () => {
 
 async function registerAppWorker() {
   if (!('serviceWorker' in navigator)) return;
-  try { pushRegistration = await navigator.serviceWorker.register('/sw.js'); }
+  try {
+    navigator.serviceWorker.addEventListener('controllerchange', () => location.reload(), { once: true });
+    pushRegistration = await navigator.serviceWorker.register('/sw.js');
+  }
   catch (error) { console.warn('PWA offline support could not start:', error); }
 }
 
 async function api(url, options) {
-  const response = await fetch(url, options);
+  let response;
+  try { response = await fetch(url, options); }
+  catch {
+    const localStaticServer = ['localhost', '127.0.0.1'].includes(location.hostname) && location.port && location.port !== '3000';
+    throw new Error(localStaticServer
+      ? 'Backend server nahi chal raha. Project terminal mein `npm run dev` chalao, phir http://localhost:3000 kholo. Live Server (port 5501) se app mat kholo.'
+      : 'Weather server se connect nahi ho pa raha. Backend/deployment status check karke dobara try karein.');
+  }
   if (response.status === 204) return null;
-  const data = await response.json();
+  let data;
+  try { data = await response.json(); }
+  catch {
+    const localStaticServer = ['localhost', '127.0.0.1'].includes(location.hostname) && location.port && location.port !== '3000';
+    throw new Error(localStaticServer
+      ? 'API ke badle HTML mila: app Live Server (port 5501) se khuli hai. Project terminal mein `npm run dev` chalao aur http://localhost:3000 par app kholo.'
+      : 'Weather API ne JSON ke badle invalid response diya. Backend/deployment logs check karein.');
+  }
   if (!response.ok) { const error = new Error(data.error || 'Request failed.'); error.status = response.status; throw error; }
   return data;
 }
 
 function showMessage(text = '') {
-  message.textContent = text;
+  message.replaceChildren();
+  if (text && /Live Server \(port 5501\)/i.test(text)) {
+    message.append(document.createTextNode('This preview is running without the weather API. Start the project with `npm run dev`, then open '));
+    const link = document.createElement('a');
+    link.href = 'http://localhost:3000';
+    link.textContent = 'the full app at localhost:3000';
+    message.append(link, document.createTextNode('.'));
+  } else message.textContent = text;
   message.hidden = !text;
+}
+
+async function openBackendIfAvailable() {
+  const isLiveServer = ['localhost', '127.0.0.1'].includes(location.hostname) && location.port === '5501';
+  if (!isLiveServer) return false;
+  try {
+    await fetch('http://localhost:3000/api/search?q=Patna', {
+      mode: 'no-cors', cache: 'no-store', signal: AbortSignal.timeout(1400)
+    });
+    location.replace('http://localhost:3000');
+    return true;
+  } catch { return false; }
 }
 
 function weatherIcon(code) {
@@ -75,6 +140,10 @@ function weatherIcon(code) {
 
 function weatherDescription(code) {
   return ({ sunny: 'Clear sky', 'partly-cloudy': 'Partly cloudy', overcast: 'Overcast', fog: 'Fog', drizzle: 'Drizzle', rain: 'Rain', snow: 'Snow', storm: 'Thunderstorm' })[weatherIcon(code)];
+}
+
+function temperatureSymbol() {
+  return (weatherData?.current_units?.temperature_2m || (ddlUnits.value === 'F' ? '°F' : '°C')).replace(/^\s*/, '');
 }
 
 function addWeatherElement(tag, className, content, parent) {
@@ -131,6 +200,8 @@ async function choosePlace(place) {
 async function loadWeather(place = currentPlace) {
   if (!place) return false;
   currentPlace = place;
+  updateCropAdvisorPlace(place);
+  try { localStorage.setItem('mausam-last-place', JSON.stringify(place)); } catch { /* Weather still works if storage is blocked. */ }
   showMessage('Loading hyperlocal forecast…');
   const params = new URLSearchParams({ lat: place.latitude, lon: place.longitude, units: ddlUnits.value || 'C', tz: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata' });
   try {
@@ -144,19 +215,59 @@ async function loadWeather(place = currentPlace) {
     renderActivityTip();
     renderPlanner();
     renderFarmerAdvice();
+    loadAirQuality(place);
+    loadAlertHistory();
     updateAlertPlace();
     showMessage();
     if (radarMap) radarMap.setView([place.latitude, place.longitude], Math.max(radarMap.getZoom(), 6));
+    if (alertSaved && pushSubscription) saveAlertSettings();
     loadHistory($('#historyRange').value || '30');
     return true;
   } catch (error) { showMessage(error.message); return false; }
 }
 
+async function loadAirQualityLegacy(place) {
+  const requestId = ++airQualityRequest;
+  const placeLabel = [place.name, place.admin, place.state, place.country].filter(Boolean).join(', ');
+  $('#airQualityLocation').textContent = `For ${placeLabel || 'selected coordinates'}`;
+  $('#airQualityCard').dataset.aqiLevel = 'loading';
+  $('#airQualityIndex').textContent = '…';
+  $('#airQualityCategory').textContent = 'Loading';
+  $('#airQualityAdvice').textContent = 'Fetching AQI for this location';
+  try {
+    const data = await api(`/api/air-quality?lat=${place.latitude}&lon=${place.longitude}`);
+    if (requestId !== airQualityRequest) return;
+    const aqi = data.usAqi == null ? NaN : Number(data.usAqi);
+    const tiers = [
+      { max: 50, level: 'good', name: 'Good', advice: '0–50: air is generally satisfactory; normal outdoor activity is usually okay.' },
+      { max: 100, level: 'moderate', name: 'Moderate', advice: '51–100: acceptable for most people; unusually sensitive people should limit prolonged heavy outdoor activity if symptoms occur.' },
+      { max: 150, level: 'sensitive', name: 'Unhealthy for sensitive groups', advice: '101–150: children, older adults, and people with lung or heart conditions should reduce prolonged outdoor exertion.' },
+      { max: 200, level: 'unhealthy', name: 'Unhealthy', advice: '151–200: everyone may be affected; reduce prolonged outdoor exertion, especially sensitive groups.' },
+      { max: 300, level: 'very-unhealthy', name: 'Very unhealthy', advice: '201–300: health risk is increased for everyone; avoid prolonged or strenuous outdoor activity.' },
+      { max: Infinity, level: 'hazardous', name: 'Hazardous', advice: '301+: health warning level; avoid outdoor exertion and follow local health advisories.' }
+    ];
+    const tier = tiers.find(item => aqi <= item.max);
+    $('#airQualityCard').dataset.aqiLevel = tier?.level || 'unknown';
+    $('#airQualityIndex').textContent = Number.isFinite(aqi) ? String(Math.round(aqi)) : 'N/A';
+    $('#airQualityCategory').textContent = tier?.name || 'Unavailable';
+    const measuredAt = data.time ? new Date(data.time).toLocaleString() : '';
+    $('#airQualityAdvice').textContent = Number.isFinite(aqi)
+      ? `${tier.advice} Model estimate${measuredAt ? ` for ${measuredAt}` : ''}; not a nearby monitor reading.`
+      : 'AQI is unavailable for these coordinates right now. Try refreshing the forecast later.';
+  } catch (error) {
+    if (requestId !== airQualityRequest) return;
+    $('#airQualityCard').dataset.aqiLevel = 'unknown';
+    $('#airQualityIndex').textContent = 'N/A';
+    $('#airQualityCategory').textContent = 'Unavailable';
+    $('#airQualityAdvice').textContent = error.message;
+  }
+}
+
 function renderCurrentWeather() {
   const current = weatherData.current;
   const units = weatherData.current_units;
-  $('#dvCurrTemp').textContent = Math.round(current.temperature_2m);
-  $('#pFeelsLike').textContent = Math.round(current.apparent_temperature);
+  $('#dvCurrTemp').textContent = `${Math.round(current.temperature_2m)}${temperatureSymbol()}`;
+  $('#pFeelsLike').textContent = `${Math.round(current.apparent_temperature)}${temperatureSymbol()}`;
   $('#pHumidity').textContent = current.relative_humidity_2m;
   $('#pWind').textContent = `${Math.round(current.wind_speed_10m)} ${units.wind_speed_10m}`;
   $('#pPrecipitation').textContent = `${current.precipitation} ${units.precipitation}`;
@@ -176,8 +287,8 @@ function renderDailyForecast() {
     const temps = document.createElement('div');
     temps.className = 'daily__day-temps';
     card.append(temps);
-    addWeatherElement('p', 'daily__day-high', `${Math.round(weatherData.daily.temperature_2m_max[index])}°`, temps);
-    addWeatherElement('p', 'daily__day-low', `${Math.round(weatherData.daily.temperature_2m_min[index])}°`, temps);
+    addWeatherElement('p', 'daily__day-high', `${Math.round(weatherData.daily.temperature_2m_max[index])}${temperatureSymbol()}`, temps);
+    addWeatherElement('p', 'daily__day-low', `${Math.round(weatherData.daily.temperature_2m_min[index])}${temperatureSymbol()}`, temps);
   });
 }
 
@@ -202,7 +313,7 @@ function renderHourlyForecast() {
     card.className = 'hourly__hour';
     addWeatherElement('img', 'hourly__hour-icon', weatherIcon(weatherData.hourly.weather_code[index]), card);
     addWeatherElement('p', 'hourly__hour-time', `${hour % 12 || 12} ${hour < 12 ? 'AM' : 'PM'}`, card);
-    addWeatherElement('p', 'hourly__hour-temp', `${Math.round(weatherData.hourly.temperature_2m[index])}°`, card);
+    addWeatherElement('p', 'hourly__hour-temp', `${Math.round(weatherData.hourly.temperature_2m[index])}${temperatureSymbol()}`, card);
     const rain = document.createElement('small');
     rain.className = 'hourly__rain';
     const rainChance = weatherData.hourly.precipitation_probability[index];
@@ -232,7 +343,7 @@ function currentHeatC() {
   return tempC >= 26 && current.relative_humidity_2m >= 40 ? Math.max(tempC, heatIndexCelsius(tempC, current.relative_humidity_2m)) : feelsC;
 }
 
-function renderHealthIndex() {
+function renderHealthIndexLegacy() {
   const heatC = currentHeatC();
   const uv = weatherData.current.uv_index ?? weatherData.daily.uv_index_max[0];
   const heatUnit = ddlUnits.value === 'F' ? 'F' : 'C';
@@ -244,7 +355,7 @@ function renderHealthIndex() {
   $('#healthHumidity').textContent = `${weatherData.current.relative_humidity_2m}%`;
 }
 
-function renderActivityTip() {
+function renderActivityTipLegacy() {
   const rain = weatherData.daily.precipitation_probability_max[0];
   const windUnit = weatherData.current_units.wind_speed_10m || '';
   const wind = weatherData.current.wind_speed_10m * (windUnit.includes('mph') || windUnit.includes('mp/h') ? 1.609 : 1);
@@ -255,7 +366,7 @@ function renderActivityTip() {
   $('#activityText').textContent = rain == null ? 'Rain probability is unavailable in this backup forecast. Check the sky and carry an umbrella if needed.' : rain >= 55 ? 'Rain is likely today. Carry an umbrella and keep your plans flexible.' : heat >= 40 ? 'High heat is possible. Avoid strenuous outdoor activity in the hottest hours.' : wind >= 28 ? 'It may feel breezy. Choose a sheltered route and bring a light layer.' : score >= 72 ? 'Conditions look comfortable for a walk, errands or an outdoor break.' : 'Check the hourly outlook for a more comfortable time to head out.';
 }
 
-function renderPlanner() {
+function renderPlannerLegacy() {
   const hourly = weatherData.hourly;
   const today = weatherData.daily.time[0];
   const now = Date.now();
@@ -278,63 +389,482 @@ function renderPlanner() {
   });
 }
 
+const farmerText = {
+  en: {
+    kicker: 'FARMER WEATHER ASSISTANT', heading: 'Plan field work', subtitle: 'Simple weather guidance for your next farm task.', language: 'LANGUAGE', location: 'FIELD LOCATION', noPlace: 'Choose a place above',
+    cropLabel: '01 · What are you growing?', stageLabel: '02 · Current growth stage', taskLabel: '03 · What do you plan to do?', rainLabel: 'Rain chance · 24h', windLabel: 'Wind · 24h peak', rainAmountLabel: 'Rain estimate · 36h', disclaimer: 'Weather-based general guidance only. Check soil moisture, crop condition, product labels and local agriculture advisories before acting.',
+    crops: { general: 'General crop', rice: 'Rice / paddy', wheat: 'Wheat', maize: 'Maize / corn', vegetables: 'Mixed vegetables', pulses: 'Pulses / lentils', chickpea: 'Chickpea / gram', mustard: 'Mustard', soybean: 'Soybean', cotton: 'Cotton', sugarcane: 'Sugarcane', potato: 'Potato', tomato: 'Tomato' },
+    stages: { establishment: 'Sowing / establishment', vegetative: 'Growing leaves and stems', flowering: 'Flowering / fruiting', maturity: 'Maturity / near harvest' },
+    tasks: { irrigation: 'Water / irrigate', spraying: 'Spray crop protection', harvesting: 'Harvest / cut crop' },
+    chooseTitle: 'Choose a location to begin', chooseAdvice: 'Select a place above, then choose crop, growth stage and planned task.', fieldLabel: 'FIELD GUIDANCE', unavailable: 'Unavailable',
+    rainWaterTitle: 'Rain may be enough—check the field first', rainWater: (chance, rain, crop) => `Rain chance is ${chance}% over 24 hours and about ${rain} mm is estimated over 36 hours. Check soil moisture before watering ${crop.toLowerCase()}; avoid waterlogging.`,
+    soilTitle: 'Check soil moisture before watering', soilAdvice: 'This forecast is missing rain or evaporation details, so irrigation need is uncertain. Check the root zone and local advice first.',
+    irrigationTitle: 'Irrigation may be useful', irrigationAdvice: (chance, et0, crop) => `Rain chance is ${chance}%; model water loss (ET₀) is about ${et0} mm over 36 hours. Check soil before watering ${crop.toLowerCase()}.`,
+    sprayDataTitle: 'Check wind and rain before spraying', sprayData: 'Some hourly details are missing, so spraying conditions are uncertain. Check local weather and the product label first.',
+    sprayRiskTitle: 'Wait for a safer spray window', sprayRisk: (chance, wind) => `Next 24 hours: rain chance ${chance}%; peak wind about ${wind} km/h. Rain can wash spray off and wind can cause drift. Recheck later and follow the product label.`,
+    sprayGoodTitle: 'Weather looks calmer for spraying', sprayGood: (chance, wind) => `Rain chance (${chance}%) and wind (${wind} km/h) are below this app's screening thresholds. Check the pesticide label, field wind and pre-harvest interval.`,
+    harvestDataTitle: 'Check crop readiness and local weather', harvestData: 'Rain probability is missing in this forecast. Check the sky, crop maturity and local advice before harvesting.',
+    harvestRiskTitle: 'Rain could disrupt harvest', harvestRisk: (chance, rain) => `Rain chance is ${chance}% and about ${rain} mm is estimated over 36 hours. Consider a drier window and plan crop drying/storage.`,
+    harvestGoodTitle: 'A relatively dry harvest window', harvestGood: (chance, rain) => `The next 36 hours look comparatively dry (${chance}% peak rain chance; about ${rain} mm estimated). Verify maturity and field conditions before cutting.`,
+    stageNotes: { establishment: ' At establishment, keep the seedbed/root zone evenly moist and avoid waterlogging.', vegetative: ' During vegetative growth, check root-zone moisture and crop-specific intervals.', flowering: ' During flowering/fruiting, avoid moisture stress and verify field moisture before changing irrigation.', maturity: ' Near maturity, avoid unnecessary irrigation and confirm harvest readiness.' },
+    maturitySpray: ' Near harvest, check the product label for its pre-harvest interval.', earlySpray: ' At early crop stages, only use products labelled for this crop and stage.', earlyHarvest: ' You selected a stage before maturity; confirm crop readiness before harvest.'
+  },
+  hi: {
+    kicker: 'किसान मौसम सहायक', heading: 'खेती के काम की योजना', subtitle: 'अगले खेत के काम के लिए आसान मौसम सलाह।', language: 'भाषा', location: 'खेत की जगह', noPlace: 'ऊपर कोई जगह चुनें',
+    cropLabel: '01 · कौन-सी फसल उगा रहे हैं?', stageLabel: '02 · फसल की मौजूदा अवस्था', taskLabel: '03 · कौन-सा काम करना है?', rainLabel: 'बारिश की संभावना · 24 घंटे', windLabel: 'तेज़ हवा · 24 घंटे', rainAmountLabel: 'अनुमानित बारिश · 36 घंटे', disclaimer: 'यह मौसम पर आधारित सामान्य सलाह है। काम से पहले मिट्टी की नमी, फसल की स्थिति, दवा का लेबल और स्थानीय कृषि सलाह ज़रूर देखें।',
+    crops: { general: 'सामान्य फसल', rice: 'धान', wheat: 'गेहूँ', maize: 'मक्का', vegetables: 'मिश्रित सब्ज़ियाँ', pulses: 'दालें / दलहन', chickpea: 'चना', mustard: 'सरसों', soybean: 'सोयाबीन', cotton: 'कपास', sugarcane: 'गन्ना', potato: 'आलू', tomato: 'टमाटर' },
+    stages: { establishment: 'बुवाई / शुरुआती अवस्था', vegetative: 'पत्तियाँ और तना बढ़ना', flowering: 'फूल / फल बनना', maturity: 'पकना / कटाई के करीब' },
+    tasks: { irrigation: 'पानी देना / सिंचाई', spraying: 'फसल पर दवा छिड़कना', harvesting: 'फसल काटना / कटाई' },
+    chooseTitle: 'शुरू करने के लिए जगह चुनें', chooseAdvice: 'ऊपर जगह चुनें, फिर फसल, उसकी अवस्था और खेत का काम चुनें।', fieldLabel: 'खेत के लिए सलाह', unavailable: 'जानकारी नहीं है',
+    rainWaterTitle: 'बारिश हो सकती है—पहले खेत की जाँच करें', rainWater: (chance, rain, crop) => `अगले 24 घंटे में बारिश की संभावना ${chance}% है और 36 घंटे में लगभग ${rain} mm बारिश का अनुमान है। ${crop} में पानी देने से पहले मिट्टी की नमी जाँचें; खेत में पानी न भरने दें।`,
+    soilTitle: 'पानी देने से पहले मिट्टी जाँचें', soilAdvice: 'इस पूर्वानुमान में बारिश या वाष्पीकरण की कुछ जानकारी नहीं है। पहले जड़ के पास मिट्टी की नमी और स्थानीय सलाह देखें।',
+    irrigationTitle: 'सिंचाई की ज़रूरत हो सकती है', irrigationAdvice: (chance, et0, crop) => `बारिश की संभावना ${chance}% है। अगले 36 घंटे में अनुमानित जल-हानि (ET₀) ${et0} mm है। ${crop} में पानी देने से पहले मिट्टी जाँचें।`,
+    sprayDataTitle: 'छिड़काव से पहले हवा और बारिश देखें', sprayData: 'कुछ घंटों का मौसम डेटा उपलब्ध नहीं है। छिड़काव से पहले स्थानीय मौसम और दवा का लेबल जाँचें।',
+    sprayRiskTitle: 'छिड़काव के लिए बेहतर मौसम का इंतज़ार करें', sprayRisk: (chance, wind) => `अगले 24 घंटे में बारिश की संभावना ${chance}% और तेज़ हवा लगभग ${wind} km/h तक हो सकती है। बारिश दवा को धो सकती है और हवा दवा को बहा सकती है। बाद में फिर जाँचें और दवा के लेबल का पालन करें।`,
+    sprayGoodTitle: 'छिड़काव के लिए मौसम अभी शांत लग रहा है', sprayGood: (chance, wind) => `बारिश की संभावना (${chance}%) और हवा (${wind} km/h) ऐप की सावधानी सीमा से कम हैं। फिर भी दवा का लेबल, खेत की हवा और कटाई से पहले की प्रतीक्षा अवधि जाँचें।`,
+    harvestDataTitle: 'फसल की तैयारी और स्थानीय मौसम जाँचें', harvestData: 'इस पूर्वानुमान में बारिश की संभावना उपलब्ध नहीं है। कटाई से पहले आसमान, फसल की परिपक्वता और स्थानीय सलाह देखें।',
+    harvestRiskTitle: 'बारिश से कटाई में दिक्कत हो सकती है', harvestRisk: (chance, rain) => `बारिश की संभावना ${chance}% है और 36 घंटे में लगभग ${rain} mm बारिश का अनुमान है। सूखे समय का इंतज़ार करने और फसल सुखाने/भंडारण की तैयारी पर विचार करें।`,
+    harvestGoodTitle: 'कटाई के लिए मौसम अपेक्षाकृत सूखा है', harvestGood: (chance, rain) => `अगले 36 घंटे अपेक्षाकृत सूखे दिखते हैं (बारिश की अधिकतम संभावना ${chance}%; अनुमानित बारिश ${rain} mm)। कटाई से पहले फसल की परिपक्वता और खेत की स्थिति जाँचें।`,
+    stageNotes: { establishment: ' शुरुआती अवस्था में क्यारी/जड़ के पास नमी बनाए रखें और खेत में पानी न भरने दें।', vegetative: ' बढ़वार के समय जड़ के पास की नमी और फसल के अनुसार सिंचाई का अंतराल देखें।', flowering: ' फूल/फल बनने पर नमी की कमी से बचें; सिंचाई बदलने से पहले खेत की मिट्टी जाँचें।', maturity: ' पकने के समय अनावश्यक सिंचाई से बचें और कटाई की तैयारी जाँचें।' },
+    maturitySpray: ' कटाई पास हो तो दवा के लेबल पर कटाई-पूर्व प्रतीक्षा अवधि देखें।', earlySpray: ' शुरुआती अवस्था में केवल वही दवा इस्तेमाल करें जिसके लेबल पर यह फसल और अवस्था दी हो।', earlyHarvest: ' चुनी गई अवस्था पकने से पहले की है; कटाई से पहले फसल की तैयारी जाँचें।'
+  }
+};
+
+function updateFarmerLanguage() {
+  const language = $('#farmLanguage').value === 'hi' ? 'hi' : 'en';
+  const text = farmerText[language];
+  const assign = (id, value) => { const element = $(`#${id}`); if (element) element.textContent = value; };
+  assign('farmKicker', text.kicker); assign('farmHeading', text.heading); assign('farmSubtitle', text.subtitle);
+  assign('farmLanguageLabel', text.language); assign('farmLocationLabel', text.location); assign('farmCropLabel', text.cropLabel);
+  assign('farmStageLabel', text.stageLabel); assign('farmTaskLabel', text.taskLabel); assign('farmRainLabel', text.rainLabel);
+  assign('farmWindLabel', text.windLabel); assign('farmRainAmountLabel', text.rainAmountLabel); assign('farmDisclaimer', text.disclaimer);
+  $('.farm-weather-signals').setAttribute('aria-label', language === 'hi' ? 'मौसम पूर्वानुमान संकेत' : 'Forecast indicators');
+  for (const [selectId, labels] of [['farmCrop', text.crops], ['farmStage', text.stages], ['farmTask', text.tasks]]) {
+    const select = $(`#${selectId}`);
+    for (const option of select.options) option.textContent = labels[option.value];
+  }
+  try { localStorage.setItem('mausam-farmer-language', language); } catch { /* Continue without storage. */ }
+  renderFarmerAdvice();
+}
+
 function renderFarmerAdvice() {
-  if (!weatherData) return;
-  const crop = $('#farmCrop').value;
+  const text = farmerText[$('#farmLanguage').value === 'hi' ? 'hi' : 'en'];
+  const locationLabel = currentPlace ? [currentPlace.name, currentPlace.admin, currentPlace.state].filter(Boolean).join(', ') : text.noPlace;
+  $('#farmLocation').textContent = locationLabel;
+  if (!weatherData) {
+    $('#farmAdviceTitle').textContent = text.chooseTitle;
+    $('#farmAdviceText').textContent = text.chooseAdvice;
+    $('#farmAdviceLabel').textContent = text.fieldLabel;
+    return;
+  }
+  const cropName = $('#farmCrop').selectedOptions[0].textContent;
+  const stage = $('#farmStage').value;
+  const stageName = $('#farmStage').selectedOptions[0].textContent;
   const task = $('#farmTask').value;
   const hourly = weatherData.hourly;
-  const next = hourly.time.map((time, index) => ({ time, index })).filter(item => new Date(item.time).getTime() >= Date.now()).slice(0, 36);
-  const rainChanceValues = next.map(item => hourly.precipitation_probability[item.index]).filter(Number.isFinite);
-  const rainChance = rainChanceValues.length ? Math.max(...rainChanceValues) : null;
+  const now = Date.now();
+  const next = hourly.time.map((time, index) => ({ time, index, stamp: new Date(time).getTime() })).filter(item => item.stamp >= now && item.stamp < now + 36 * 60 * 60 * 1000);
+  const next24 = next.filter(item => item.stamp < now + 24 * 60 * 60 * 1000);
+  const rainValues = next24.map(item => hourly.precipitation_probability[item.index]).filter(Number.isFinite);
+  const rainChance24 = rainValues.length ? Math.max(...rainValues) : null;
   const precipFactor = (weatherData.hourly_units.precipitation || '').includes('inch') ? 25.4 : 1;
   const et0Factor = (weatherData.hourly_units.et0_fao_evapotranspiration || '').includes('inch') ? 25.4 : 1;
-  const windFactor = ((weatherData.hourly_units.wind_speed_10m || '').includes('mph') || (weatherData.hourly_units.wind_speed_10m || '').includes('mp/h')) ? 1.609 : 1;
+  const windFactor = /mph|mp\/h/.test(weatherData.hourly_units.wind_speed_10m || '') ? 1.609 : 1;
   const rainAmount = next.reduce((sum, item) => sum + (hourly.precipitation[item.index] || 0) * precipFactor, 0);
   const et0 = next.reduce((sum, item) => sum + (hourly.et0_fao_evapotranspiration[item.index] || 0) * et0Factor, 0);
   const et0Available = next.some(item => Number.isFinite(hourly.et0_fao_evapotranspiration[item.index]));
-  const wind = Math.max(0, ...next.map(item => (hourly.wind_speed_10m[item.index] || 0) * windFactor));
-  const next24 = next.slice(0, 24);
-  const rainChance24Values = next24.map(item => hourly.precipitation_probability[item.index]).filter(Number.isFinite);
-  const rainChance24 = rainChance24Values.length ? Math.max(...rainChance24Values) : null;
-  const wind24 = Math.max(0, ...next24.map(item => (hourly.wind_speed_10m[item.index] || 0) * windFactor));
-  let advice;
+  const windValues = next24.map(item => hourly.wind_speed_10m[item.index]).filter(Number.isFinite);
+  const wind24 = windValues.length ? Math.max(...windValues) * windFactor : null;
+  $('#farmRainSignal').textContent = rainChance24 == null ? text.unavailable : `${Math.round(rainChance24)}%`;
+  $('#farmWindSignal').textContent = wind24 == null ? text.unavailable : `${Math.round(wind24)} km/h`;
+  $('#farmRainAmountSignal').textContent = `${rainAmount.toFixed(1)} mm`;
+
+  let advice = '';
+  let title = '';
+  let risk = 'neutral';
+  let icon = '◷';
   if (task === 'irrigation') {
-    advice = rainAmount >= 5 || rainChance >= 65
-      ? `Rain is possible (${rainChance == null ? 'probability unavailable' : `${rainChance}%`}, model total about ${rainAmount.toFixed(1)} mm). Consider checking the field before irrigating ${crop === 'general' ? 'the crop' : crop}.`
-      : rainChance == null || !et0Available ? `Rain probability or ET₀ is unavailable in this backup forecast. Check soil moisture and local advisories before irrigating ${crop === 'general' ? 'the crop' : crop}.` : `Forecast rain is low (${rainChance}%). Model ET₀ is about ${et0.toFixed(1)} mm over the next 36 hours; check soil moisture before planning irrigation.`;
+    if (rainChance24 != null && (rainChance24 >= 65 || rainAmount >= 5)) {
+      risk = 'caution'; icon = '☔'; title = text.rainWaterTitle;
+      advice = text.rainWater(Math.round(rainChance24), rainAmount.toFixed(1), cropName);
+    } else if (rainChance24 == null || !et0Available) {
+      title = text.soilTitle;
+      advice = text.soilAdvice;
+    } else {
+      risk = 'good'; icon = '💧'; title = text.irrigationTitle;
+      advice = text.irrigationAdvice(Math.round(rainChance24), et0.toFixed(1), cropName);
+    }
   } else if (task === 'spraying') {
     const rainRisk = rainChance24 != null && rainChance24 > 60;
-    const windRisk = wind24 > 15;
-    advice = rainChance24 == null
-      ? `Rain probability is unavailable. Wind may reach ${Math.round(wind24)} km/h; check local conditions and the product label before spraying.`
-      : rainRisk && windRisk
-        ? `Avoid spraying for now: next-24-hour rain chance is ${rainChance24}% and wind may reach ${Math.round(wind24)} km/h. Rain may wash spray off and wind may cause drift; recheck later and follow the product label.`
-        : rainRisk
-          ? `Consider postponing spraying: next-24-hour rain chance is ${rainChance24}%, which may wash spray off. Wind is about ${Math.round(wind24)} km/h; recheck the forecast and product label.`
-          : windRisk
-            ? `Consider postponing spraying: wind may reach ${Math.round(wind24)} km/h in the next 24 hours and can cause spray drift. Rain chance is ${rainChance24}%; follow the product label.`
-            : `Next-24-hour rain chance (${rainChance24}%) and wind (${Math.round(wind24)} km/h) are below the app's spray-risk thresholds. Check crop conditions and the product label before spraying.`;
+    const windRisk = wind24 != null && wind24 > 15;
+    if (rainChance24 == null || wind24 == null) {
+      title = text.sprayDataTitle;
+      advice = text.sprayData;
+    } else if (rainRisk || windRisk) {
+      risk = 'caution'; icon = '⚠'; title = text.sprayRiskTitle;
+      advice = text.sprayRisk(Math.round(rainChance24), Math.round(wind24));
+    } else {
+      risk = 'good'; icon = '✓'; title = text.sprayGoodTitle;
+      advice = text.sprayGood(Math.round(rainChance24), Math.round(wind24));
+    }
+  } else if (rainChance24 == null) {
+    title = text.harvestDataTitle;
+    advice = text.harvestData;
+  } else if (rainAmount >= 2 || rainChance24 >= 40) {
+    risk = 'caution'; icon = '☔'; title = text.harvestRiskTitle;
+    advice = text.harvestRisk(Math.round(rainChance24), rainAmount.toFixed(1));
   } else {
-    advice = rainChance == null ? 'Rain probability is unavailable in this backup forecast. Check local conditions and crop readiness before harvesting.' : rainAmount >= 2 || rainChance >= 40
-      ? `Rain is possible (${rainChance == null ? 'probability unavailable' : `${rainChance}%`}, about ${rainAmount.toFixed(1)} mm). Consider delaying harvest or drying until a drier window.`
-      : `The next 36-hour outlook is comparatively dry. Check crop maturity and local field conditions before harvesting.`;
+    risk = 'good'; icon = '✓'; title = text.harvestGoodTitle;
+    advice = text.harvestGood(Math.round(rainChance24), rainAmount.toFixed(1));
   }
-  $('#farmAdvice').textContent = advice;
+
+  const stageNotes = {
+    establishment: text.stageNotes.establishment,
+    vegetative: text.stageNotes.vegetative,
+    flowering: text.stageNotes.flowering,
+    maturity: text.stageNotes.maturity
+  };
+  if (task === 'irrigation') advice += stageNotes[stage] || '';
+  if (task === 'spraying' && stage === 'maturity') advice += text.maturitySpray;
+  if (task === 'spraying' && stage === 'establishment') advice += text.earlySpray;
+  if (task === 'harvesting' && stage !== 'maturity') advice += text.earlyHarvest;
+  $('#farmAdvice').dataset.risk = risk;
+  $('#farmAdviceIcon').textContent = icon;
+  $('#farmAdviceLabel').textContent = `${text.fieldLabel} · ${cropName} · ${stageName}`;
+  $('#farmAdviceTitle').textContent = title;
+  $('#farmAdviceText').textContent = advice;
 }
 
-async function askHindiAssistant(event) {
+const advisorCrops = {
+  rice: { en: 'Rice / paddy', hi: 'धान', ph: [5.5, 7.5], soils: ['clay', 'alluvial'], seasons: ['kharif'], note: { en: 'Commonly planted with the monsoon where water and drainage are suitable.', hi: 'जहाँ मानसून का पानी और निकास ठीक हो, वहाँ आम तौर पर खरीफ में बोया जाता है।' }, commodity: 'Rice' },
+  wheat: { en: 'Wheat', hi: 'गेहूँ', ph: [6, 7.5], soils: ['loam', 'alluvial', 'black'], seasons: ['rabi'], note: { en: 'Usually a rabi crop; local sowing dates vary by district and variety.', hi: 'आमतौर पर रबी की फसल; सही बुवाई समय ज़िले और किस्म के अनुसार बदलता है।' }, commodity: 'Wheat' },
+  maize: { en: 'Maize', hi: 'मक्का', ph: [5.5, 7.5], soils: ['loam', 'alluvial'], seasons: ['kharif', 'zaid'], note: { en: 'Season depends on region, irrigation and variety.', hi: 'मौसम का चुनाव क्षेत्र, सिंचाई और किस्म के अनुसार करें।' }, commodity: 'Maize' },
+  vegetables: { en: 'Vegetables', hi: 'सब्ज़ियाँ', ph: [6, 7], soils: ['loam', 'alluvial'], seasons: ['kharif', 'rabi', 'zaid'], note: { en: 'Choose a specific vegetable and local variety before planning a sowing date.', hi: 'बुवाई का समय तय करने से पहले खास सब्ज़ी और स्थानीय किस्म चुनें।' }, commodity: '' },
+  pulses: { en: 'Pulses', hi: 'दलहन', ph: [6, 7.5], soils: ['loam', 'sandy', 'black', 'alluvial'], seasons: ['kharif', 'rabi'], note: { en: 'Pulse types have different sowing windows; confirm the crop and variety locally.', hi: 'हर दलहन का बुवाई समय अलग हो सकता है; फसल और किस्म स्थानीय रूप से पक्का करें।' }, commodity: 'Gram' },
+  chickpea: { en: 'Chickpea / gram', hi: 'चना', ph: [6, 8], soils: ['loam', 'sandy', 'black'], seasons: ['rabi'], note: { en: 'Generally a rabi crop; avoid waterlogging and check local sowing dates.', hi: 'आमतौर पर रबी की फसल; जलभराव से बचाएँ और स्थानीय बुवाई समय देखें।' }, commodity: 'Gram' },
+  mustard: { en: 'Mustard', hi: 'सरसों', ph: [6, 7.5], soils: ['loam', 'alluvial', 'black'], seasons: ['rabi'], note: { en: 'Generally grown in rabi; variety and sowing window are region-specific.', hi: 'आमतौर पर रबी में उगाई जाती है; किस्म और बुवाई समय क्षेत्र के अनुसार देखें।' }, commodity: 'Mustard' },
+  soybean: { en: 'Soybean', hi: 'सोयाबीन', ph: [6, 7.5], soils: ['loam', 'black'], seasons: ['kharif'], note: { en: 'Usually monsoon-season; needs suitable drainage and timely sowing.', hi: 'आमतौर पर मानसून की फसल; अच्छा जल-निकास और समय पर बुवाई ज़रूरी है।' }, commodity: 'Soyabean' },
+  cotton: { en: 'Cotton', hi: 'कपास', ph: [5.8, 8], soils: ['black', 'loam', 'alluvial'], seasons: ['kharif'], note: { en: 'Often a kharif crop; confirm local variety, frost-free period and water availability.', hi: 'अक्सर खरीफ की फसल; स्थानीय किस्म, पाला-मुक्त अवधि और पानी की उपलब्धता देखें।' }, commodity: 'Cotton' },
+  sugarcane: { en: 'Sugarcane', hi: 'गन्ना', ph: [6, 7.5], soils: ['loam', 'alluvial', 'clay', 'black'], seasons: ['kharif', 'rabi', 'zaid'], note: { en: 'Planting windows vary widely by state; check local mill/extension calendar and water needs.', hi: 'बुवाई का समय राज्य के अनुसार काफी बदलता है; स्थानीय कृषि/मिल कैलेंडर और पानी की ज़रूरत देखें।' }, commodity: 'Sugarcane' },
+  potato: { en: 'Potato', hi: 'आलू', ph: [5, 6.5], soils: ['sandy', 'loam', 'alluvial'], seasons: ['rabi'], note: { en: 'Often a cool-season crop; use a locally recommended seed variety.', hi: 'अक्सर ठंडे मौसम की फसल; स्थानीय रूप से सुझाया गया बीज चुनें।' }, commodity: 'Potato' },
+  tomato: { en: 'Tomato', hi: 'टमाटर', ph: [6, 7], soils: ['loam', 'alluvial'], seasons: ['kharif', 'rabi', 'zaid'], note: { en: 'Planting season depends on local temperature, rainfall and protected cultivation.', hi: 'बुवाई का मौसम स्थानीय तापमान, बारिश और संरक्षित खेती पर निर्भर करता है।' }, commodity: 'Tomato' }
+};
+
+const advisorText = {
+  en: {
+    kicker: 'SOIL + CROP INTELLIGENCE', heading: 'Find a better crop fit', subtitle: 'Use your location and soil-test details to shape a practical crop plan.', language: 'LANGUAGE', location: 'SELECTED LOCATION', noPlace: 'Choose a location above',
+    crop: 'Crop to assess', soil: 'Soil texture (soil test / field knowledge)', ph: 'Soil pH (optional soil-test value)', state: 'Mandi state', district: 'Mandi district', issue: 'What do you observe in the crop?',
+    crops: { rice: 'Rice / paddy', wheat: 'Wheat', maize: 'Maize', vegetables: 'Vegetables', pulses: 'Pulses', chickpea: 'Chickpea / gram', mustard: 'Mustard', soybean: 'Soybean', cotton: 'Cotton', sugarcane: 'Sugarcane', potato: 'Potato', tomato: 'Tomato' },
+    soils: { unknown: 'Not sure / not tested', loam: 'Loam / loamy', sandy: 'Sandy', clay: 'Clay / heavy', black: 'Black cotton soil', alluvial: 'Alluvial / river plain' },
+    issues: { none: 'No visible issue', 'sucking-pest': 'Small insects / curling leaves', caterpillar: 'Caterpillars / chewed leaves', 'leaf-spots': 'Leaf spots / fungus suspected', weeds: 'Weeds', yellowing: 'Yellowing / weak growth' },
+    build: 'Build my crop plan', choose: 'Choose a location and soil profile to get started.', fitLabel: 'SOIL + SEASON FIT', alternativesLabel: 'OTHER CROPS TO CONSIDER', protectionLabel: 'CROP HEALTH · SAFE FIRST STEPS', priceLabel: 'NEARBY MANDI · AGMARKNET', priceTitle: 'Reported modal price', fitTitle: 'Your crop assessment will appear here', fitText: 'The result uses your selected location, broad seasonal timing and soil details you provide.', otherHint: 'Add soil details for a more useful comparison.', protectionTitle: 'No issue selected', protectionText: 'Choose what you see in the crop for basic next steps.', priceWaiting: 'Market data will appear when configured.', priceOutlook: 'Future prices are uncertain; only a recent-data trend scenario is shown when enough mandi records are available.', disclaimer: 'Soil match is indicative, not a soil-lab result. No pesticide or fertilizer dosage is prescribed. Confirm with a soil test, local KVK/agriculture officer and registered product labels. Mandi prices are reported past transactions, not guaranteed future prices.',
+    loading: 'Checking soil fit and mandi data…', fitGood: 'Soil and season look like a reasonable match', fitPartial: 'Some conditions may need attention', fitNeedTest: 'Add a soil test for a meaningful match', seasonGood: 'Current broad season: ', seasonLater: 'The usual planting season for this crop may be different from the current season. Check your local crop calendar.', phGood: 'Reported pH {ph} is inside the crop’s broad preferred range ({min}–{max}).', phLow: 'Reported pH {ph} is below the crop’s broad preferred range ({min}–{max}); get a soil-lab recommendation before amending.', phHigh: 'Reported pH {ph} is above the crop’s broad preferred range ({min}–{max}); get a soil-lab recommendation before amending.', soilGood: 'The selected soil texture is commonly compatible with this crop.', soilOther: 'This texture is not the common broad match for this crop; local field drainage and soil test matter.', needSoil: 'Texture/pH are unreported, so this is only a seasonal suggestion.', bestCrops: 'Better matches for the selected soil and current season:', match: 'Good broad match', maybe: 'Possible · verify locally', season: 'Season: ',
+    medicineTitle: 'No single medicine safely increases yield', medicineNone: 'No visible issue selected. Avoid preventive pesticide use; base fertilizer on a soil test and scout the crop regularly.', medicineSucking: 'Check the underside of leaves and confirm the insect first. Remove heavily affected shoots where practical; ask a local KVK for crop-specific registered treatment if infestation is confirmed.', medicineCaterpillar: 'Inspect for larvae and eggs and remove small outbreaks where practical. If damage continues, get the pest identified and follow only a product labelled for this crop.', medicineSpots: 'Leaf spots can have different causes. Avoid spraying a fungicide based only on appearance; improve airflow, avoid wetting foliage and seek diagnosis from a local extension officer.', medicineWeeds: 'Use timely hand/mechanical weeding where feasible. Herbicides are crop- and stage-specific; only use a registered label recommendation.', medicineYellow: 'Yellowing can result from waterlogging, pH, roots, pests or nutrient shortage. Check drainage and soil-test nutrients before adding fertilizer.',
+    mandiLoading: 'Loading district mandi records…', mandiNotConfigured: 'Add a free data.gov.in API key to the backend as DATA_GOV_IN_API_KEY to load official mandi prices.', mandiNoData: 'No matching recent records were returned for this district and crop.', mandiFailure: 'Mandi data is temporarily unavailable.', mandiCurrent: 'Median modal price', mandiRange: 'Reported min–max median', mandiDate: 'Latest reported date', mandiMarkets: 'mandis reported', mandiOutlook: '7-day trend-based scenario (not a forecast)', mandiNoTrend: 'Not enough recent district-level price dates to calculate a trend scenario.', mandiSource: 'Source: AGMARKNET / data.gov.in. Prices are ₹ per quintal and reporting dates can lag.'
+  },
+  hi: {
+    kicker: 'मिट्टी + फसल जानकारी', heading: 'मिट्टी के अनुसार फसल चुनें', subtitle: 'अपनी जगह और मिट्टी जाँच की जानकारी से खेत की शुरुआती योजना बनाएँ।', language: 'भाषा', location: 'चुनी हुई जगह', noPlace: 'ऊपर जगह चुनें',
+    crop: 'किस फसल का आकलन करें', soil: 'मिट्टी की बनावट (जाँच / खेत की जानकारी)', ph: 'मिट्टी का pH (जाँच रिपोर्ट हो तो)', state: 'मंडी का राज्य', district: 'मंडी का ज़िला', issue: 'फसल में क्या समस्या दिख रही है?',
+    crops: { rice: 'धान', wheat: 'गेहूँ', maize: 'मक्का', vegetables: 'सब्ज़ियाँ', pulses: 'दलहन', chickpea: 'चना', mustard: 'सरसों', soybean: 'सोयाबीन', cotton: 'कपास', sugarcane: 'गन्ना', potato: 'आलू', tomato: 'टमाटर' },
+    soils: { unknown: 'पता नहीं / जाँच नहीं हुई', loam: 'दोमट', sandy: 'रेतीली', clay: 'चिकनी / भारी मिट्टी', black: 'काली मिट्टी', alluvial: 'जलोढ़ / नदी के मैदान की मिट्टी' },
+    issues: { none: 'कोई साफ़ समस्या नहीं', 'sucking-pest': 'छोटे कीड़े / पत्तियाँ मुड़ना', caterpillar: 'इल्ली / पत्तियाँ कटी हुई', 'leaf-spots': 'पत्तियों पर धब्बे / फफूँद का शक', weeds: 'खरपतवार', yellowing: 'पीलापन / कम बढ़वार' },
+    build: 'मेरी फसल योजना बनाएँ', choose: 'शुरू करने के लिए जगह और मिट्टी की जानकारी चुनें।', fitLabel: 'मिट्टी + मौसम का मेल', alternativesLabel: 'अन्य फसलें जिन पर विचार करें', protectionLabel: 'फसल सुरक्षा · पहले सुरक्षित कदम', priceLabel: 'पास की मंडी · AGMARKNET', priceTitle: 'रिपोर्ट किया गया मॉडल भाव', fitTitle: 'फसल का आकलन यहाँ दिखेगा', fitText: 'आकलन चुनी हुई जगह, सामान्य मौसम और आपके मिट्टी के विवरण पर आधारित होगा।', otherHint: 'बेहतर तुलना के लिए मिट्टी का विवरण भरें।', protectionTitle: 'समस्या नहीं चुनी गई', protectionText: 'फसल में दिख रही समस्या चुनें, फिर शुरुआती कदम दिखेंगे।', priceWaiting: 'मंडी का डेटा सेटअप के बाद दिखेगा।', priceOutlook: 'भविष्य का भाव निश्चित नहीं होता; पर्याप्त पुराने मंडी रिकॉर्ड हों तभी हाल के रुझान का अनुमान दिखेगा।', disclaimer: 'मिट्टी का मेल केवल शुरुआती अनुमान है, लैब रिपोर्ट नहीं। कोई कीटनाशक या खाद की मात्रा नहीं बताई जाती। मिट्टी जाँच, स्थानीय कृषि विज्ञान केंद्र/कृषि अधिकारी और पंजीकृत उत्पाद के लेबल से पुष्टि करें। मंडी भाव पुराने रिपोर्ट किए गए सौदे हैं, भविष्य की गारंटी नहीं।',
+    loading: 'मिट्टी का मेल और मंडी डेटा जाँचा जा रहा है…', fitGood: 'मिट्टी और मौसम इस फसल के अनुकूल लगते हैं', fitPartial: 'कुछ बातों की पुष्टि ज़रूरी है', fitNeedTest: 'सही आकलन के लिए मिट्टी जाँच जोड़ें', seasonGood: 'मौजूदा सामान्य मौसम: ', seasonLater: 'इस फसल का सामान्य बुवाई समय अभी के मौसम से अलग हो सकता है। स्थानीय फसल कैलेंडर देखें।', phGood: 'दिया गया pH {ph} इस फसल की सामान्य सीमा ({min}–{max}) में है।', phLow: 'दिया गया pH {ph} सामान्य सीमा ({min}–{max}) से कम है; मिट्टी सुधारने से पहले लैब सलाह लें।', phHigh: 'दिया गया pH {ph} सामान्य सीमा ({min}–{max}) से अधिक है; मिट्टी सुधारने से पहले लैब सलाह लें।', soilGood: 'चुनी मिट्टी की बनावट इस फसल के लिए सामान्यतः ठीक मानी जाती है।', soilOther: 'यह बनावट इस फसल की सामान्य मिट्टी से अलग है; खेत का जल-निकास और मिट्टी जाँच ज़रूरी है।', needSoil: 'मिट्टी की बनावट/pH नहीं दिया है; यह केवल मौसम के आधार पर शुरुआती सुझाव है।', bestCrops: 'चुनी मिट्टी और मौजूदा मौसम के बेहतर मेल:', match: 'अच्छा सामान्य मेल', maybe: 'संभव · स्थानीय पुष्टि करें', season: 'मौसम: ',
+    medicineTitle: 'कोई एक दवा हर फसल की पैदावार नहीं बढ़ाती', medicineNone: 'कोई समस्या नहीं चुनी गई। बिना कारण कीटनाशक न डालें; खाद मिट्टी जाँच के आधार पर दें और फसल की नियमित निगरानी करें।', medicineSucking: 'पत्तियों के नीचे देखें और कीट की पहचान पक्की करें। जहाँ संभव हो ज़्यादा प्रभावित टहनियाँ हटाएँ; कीट की पुष्टि पर स्थानीय कृषि विज्ञान केंद्र से इस फसल के लिए पंजीकृत उपाय पूछें।', medicineCaterpillar: 'इल्ली/अंडे देखें और छोटा प्रकोप हो तो हाथ से हटाएँ। नुकसान जारी रहे तो कीट की पहचान कराएँ; केवल इस फसल के लेबल वाला उत्पाद लें।', medicineSpots: 'पत्तियों के धब्बों के कई कारण हो सकते हैं। सिर्फ़ देखकर फफूँदनाशक न डालें; हवा का आवागमन रखें, पत्तियाँ भिगोने से बचें और स्थानीय कृषि अधिकारी से पहचान कराएँ।', medicineWeeds: 'जहाँ संभव हो समय पर हाथ या मशीन से निराई करें। खरपतवारनाशक फसल और अवस्था के अनुसार होता है; केवल पंजीकृत लेबल वाला उत्पाद लें।', medicineYellow: 'पीलापन जलभराव, pH, जड़, कीट या पोषक तत्व की कमी से हो सकता है। खाद डालने से पहले जल-निकास और मिट्टी की जाँच करें।',
+    mandiLoading: 'ज़िले की मंडी रिपोर्ट लोड हो रही है…', mandiNotConfigured: 'आधिकारिक मंडी भाव के लिए backend में मुफ़्त data.gov.in API key को DATA_GOV_IN_API_KEY नाम से जोड़ें।', mandiNoData: 'इस ज़िले और फसल के लिए हाल का मिलान करता रिकॉर्ड नहीं मिला।', mandiFailure: 'मंडी डेटा अभी उपलब्ध नहीं है।', mandiCurrent: 'माध्य मॉडल भाव', mandiRange: 'रिपोर्ट किया गया न्यूनतम–अधिकतम माध्य', mandiDate: 'नवीनतम रिपोर्ट तारीख', mandiMarkets: 'मंडियों ने रिपोर्ट किया', mandiOutlook: '7-दिन का हालिया रुझान परिदृश्य (भविष्यवाणी नहीं)', mandiNoTrend: 'रुझान दिखाने के लिए ज़िले के हाल के पर्याप्त भाव रिकॉर्ड नहीं मिले।', mandiSource: 'स्रोत: AGMARKNET / data.gov.in। भाव ₹ प्रति क्विंटल हैं; रिपोर्ट आने में देरी हो सकती है।'
+  }
+};
+
+const soilLabels = {
+  en: { unknown: 'Not sure / not tested', loam: 'Loam / loamy', sandy: 'Sandy', clay: 'Clay / heavy', black: 'Black cotton soil', alluvial: 'Alluvial / river plain' },
+  hi: { unknown: 'पता नहीं / जाँच नहीं हुई', loam: 'दोमट', sandy: 'रेतीली', clay: 'चिकनी / भारी मिट्टी', black: 'काली मिट्टी', alluvial: 'जलोढ़ / नदी के मैदान की मिट्टी' }
+};
+
+function updateCropAdvisorLanguage() {
+  const lang = $('#cropAdvisorLanguage').value === 'hi' ? 'hi' : 'en';
+  const copy = advisorText[lang];
+  const set = (id, value) => { const el = $(`#${id}`); if (el) el.textContent = value; };
+  set('cropAdvisorKicker', copy.kicker); set('cropAdvisorHeading', copy.heading); set('cropAdvisorSubtitle', copy.subtitle);
+  set('cropAdvisorLanguageLabel', copy.language); set('cropAdvisorLocationLabel', copy.location);
+  set('advisorCropLabel', copy.crop); set('advisorSoilLabel', copy.soil); set('advisorPhLabel', copy.ph); set('advisorStateLabel', copy.state); set('advisorDistrictLabel', copy.district); set('advisorIssueLabel', copy.issue);
+  set('btnCropPlan', copy.build); set('cropFitLabel', copy.fitLabel); set('cropAlternativesLabel', copy.alternativesLabel); set('cropProtectionLabel', copy.protectionLabel);
+  set('cropPriceLabel', copy.priceLabel); set('cropPriceTitle', copy.priceTitle); set('cropFitTitle', copy.fitTitle); set('cropFitText', copy.fitText);
+  set('cropAlternatives', copy.otherHint); set('cropProtectionTitle', copy.protectionTitle); set('cropProtectionText', copy.protectionText);
+  set('cropPriceData', copy.priceWaiting); set('cropPriceOutlook', copy.priceOutlook); set('cropAdvisorDisclaimer', copy.disclaimer);
+  for (const option of $('#advisorCrop').options) option.textContent = advisorCrops[option.value]?.[lang] || option.value;
+  for (const option of $('#advisorSoil').options) option.textContent = soilLabels[lang][option.value];
+  for (const option of $('#advisorIssue').options) option.textContent = copy.issues[option.value];
+  $('#advisorPh').placeholder = lang === 'hi' ? 'जैसे 6.8' : 'e.g. 6.8';
+  $('#advisorState').placeholder = $('#advisorDistrict').placeholder = lang === 'hi' ? 'जगह से अपने-आप भरेगा' : 'Auto-filled from location';
+  try { localStorage.setItem('mausam-crop-advisor-language', lang); } catch { /* Continue without local storage. */ }
+  if (cropPlanHasRun) { renderCropPlan(); loadMandiPrice(); }
+}
+
+function indiaCropSeason() {
+  const month = Number(new Intl.DateTimeFormat('en', { timeZone: 'Asia/Kolkata', month: 'numeric' }).format(new Date()));
+  if (month >= 6 && month <= 10) return 'kharif';
+  if (month === 11 || month === 12 || month <= 2) return 'rabi';
+  return 'zaid';
+}
+
+function renderCropPlan() {
+  const lang = $('#cropAdvisorLanguage').value === 'hi' ? 'hi' : 'en';
+  const copy = advisorText[lang];
+  const placeName = currentPlace ? [currentPlace.name, currentPlace.admin, currentPlace.state].filter(Boolean).join(', ') : copy.noPlace;
+  $('#cropAdvisorLocation').textContent = placeName;
+  if (!currentPlace) { $('#cropAdvisorStatus').textContent = copy.choose; return; }
+  const cropKey = $('#advisorCrop').value;
+  const crop = advisorCrops[cropKey];
+  const soilKey = $('#advisorSoil').value;
+  const phValue = Number($('#advisorPh').value);
+  const hasPh = $('#advisorPh').value !== '' && Number.isFinite(phValue);
+  const season = indiaCropSeason();
+  const seasonName = { en: { kharif: 'Kharif / monsoon', rabi: 'Rabi / winter', zaid: 'Zaid / summer' }, hi: { kharif: 'खरीफ / मानसून', rabi: 'रबी / सर्दी', zaid: 'ज़ायद / गर्मी' } }[lang][season];
+  const soilMatch = soilKey !== 'unknown' && crop.soils.includes(soilKey);
+  const phMatch = hasPh && phValue >= crop.ph[0] && phValue <= crop.ph[1];
+  const seasonMatch = crop.seasons.includes(season);
+  let title = copy.fitGood;
+  let details = [];
+  if (hasPh) {
+    const key = phValue < crop.ph[0] ? 'phLow' : phValue > crop.ph[1] ? 'phHigh' : 'phGood';
+    details.push(copy[key].replace('{ph}', phValue.toFixed(1)).replace('{min}', crop.ph[0]).replace('{max}', crop.ph[1]));
+  } else details.push(copy.needSoil);
+  if (soilKey === 'unknown') details.push(copy.needSoil);
+  else details.push(soilMatch ? copy.soilGood : copy.soilOther);
+  details.push(`${copy.season}${seasonName}. ${seasonMatch ? crop.note[lang] : copy.seasonLater}`);
+  if ((!soilMatch && soilKey !== 'unknown') || (hasPh && !phMatch) || !seasonMatch) title = copy.fitPartial;
+  if (!hasPh && soilKey === 'unknown') title = copy.fitNeedTest;
+  $('#cropFitTitle').textContent = title;
+  $('#cropFitText').textContent = details.join(' ');
+  $('#cropStageTip').textContent = `${crop[lang]} · ${lang === 'hi' ? 'अनुमानित pH सीमा' : 'broad pH range'}: ${crop.ph[0]}–${crop.ph[1]} · ${lang === 'hi' ? 'स्थान' : 'Location'}: ${placeName}`;
+
+  const soilOptions = soilKey === 'unknown' ? ['loam', 'alluvial', 'sandy', 'clay', 'black'] : [soilKey];
+  const ranked = Object.entries(advisorCrops).map(([key, profile]) => {
+    let score = profile.seasons.includes(season) ? 2 : 0;
+    if (soilKey !== 'unknown') score += profile.soils.includes(soilKey) ? 3 : -1;
+    else score += soilOptions.some(value => profile.soils.includes(value)) ? 1 : 0;
+    if (hasPh) score += phValue >= profile.ph[0] && phValue <= profile.ph[1] ? 3 : -2;
+    return { key, profile, score };
+  }).sort((a, b) => b.score - a.score).slice(0, 3);
+  const alternatives = $('#cropAlternatives');
+  alternatives.replaceChildren();
+  const intro = document.createElement('p'); intro.textContent = copy.bestCrops; alternatives.append(intro);
+  ranked.forEach(item => {
+    const row = document.createElement('div'); row.className = 'crop-alternative';
+    const name = document.createElement('strong'); name.textContent = item.profile[lang];
+    const fit = document.createElement('span'); fit.textContent = item.score >= 5 ? copy.match : copy.maybe;
+    row.append(name, fit); alternatives.append(row);
+  });
+
+  const issue = $('#advisorIssue').value;
+  const issueText = {
+    en: { none: copy.medicineNone, 'sucking-pest': copy.medicineSucking, caterpillar: copy.medicineCaterpillar, 'leaf-spots': copy.medicineSpots, weeds: copy.medicineWeeds, yellowing: copy.medicineYellow },
+    hi: { none: copy.medicineNone, 'sucking-pest': copy.medicineSucking, caterpillar: copy.medicineCaterpillar, 'leaf-spots': copy.medicineSpots, weeds: copy.medicineWeeds, yellowing: copy.medicineYellow }
+  }[lang];
+  $('#cropProtectionTitle').textContent = issue === 'none' ? copy.medicineTitle : copy.issues[issue];
+  $('#cropProtectionText').textContent = issueText[issue];
+  $('#cropAdvisorStatus').textContent = lang === 'hi' ? 'आकलन में चुनी जगह, मौजूदा सामान्य मौसम और आपकी दी मिट्टी की जानकारी शामिल है।' : 'Assessment uses your selected place, broad current season and the soil details you entered.';
+}
+
+function updateCropAdvisorPlace(place) {
+  $('#cropAdvisorLocation').textContent = [place.name, place.admin, place.state].filter(Boolean).join(', ') || '—';
+  const rawAdmin = String(place.admin || '').trim();
+  const district = /gps|location/i.test(rawAdmin) ? '' : rawAdmin.replace(/\s+district$/i, '').trim();
+  if (district && (!$('#advisorDistrict').value || $('#advisorDistrict').dataset.autofilled === 'true')) {
+    $('#advisorDistrict').value = district; $('#advisorDistrict').dataset.autofilled = 'true';
+  }
+  if (place.state && (!$('#advisorState').value || $('#advisorState').dataset.autofilled === 'true')) {
+    $('#advisorState').value = place.state; $('#advisorState').dataset.autofilled = 'true';
+  }
+  if (cropPlanHasRun) { renderCropPlan(); loadMandiPrice(); }
+}
+
+async function loadMandiPrice() {
+  const lang = $('#cropAdvisorLanguage').value === 'hi' ? 'hi' : 'en';
+  const copy = advisorText[lang];
+  const dataNode = $('#cropPriceData');
+  const outlookNode = $('#cropPriceOutlook');
+  const state = $('#advisorState').value.trim();
+  const district = $('#advisorDistrict').value.trim();
+  const commodity = advisorCrops[$('#advisorCrop').value]?.commodity;
+  if (!state || !district || !commodity) {
+    dataNode.textContent = !commodity ? (lang === 'hi' ? 'मंडी भाव के लिए कोई खास फसल चुनें; “सब्ज़ियाँ” की जगह टमाटर जैसी फसल चुनें।' : 'Choose a specific crop to look up its mandi rate; for example, select tomato instead of general vegetables.') : (lang === 'hi' ? 'मंडी भाव देखने के लिए मंडी का राज्य और ज़िला भरें।' : 'Enter the mandi state and district to look up local prices.');
+    outlookNode.textContent = copy.mandiNoTrend;
+    return;
+  }
+  dataNode.textContent = copy.mandiLoading;
+  try {
+    const params = new URLSearchParams({ state, district, crop: commodity });
+    const result = await api(`/api/agriculture/market-price?${params}`);
+    dataNode.replaceChildren();
+    const price = document.createElement('strong'); price.className = 'crop-price-main'; price.textContent = `₹${Number(result.modalPrice).toLocaleString('en-IN')} / quintal`;
+    const facts = document.createElement('span'); facts.textContent = `${copy.mandiRange}: ₹${Number(result.minPrice).toLocaleString('en-IN')}–₹${Number(result.maxPrice).toLocaleString('en-IN')} · ${copy.mandiDate}: ${result.latestDate}`;
+    const markets = document.createElement('span'); markets.textContent = `${result.marketCount} ${copy.mandiMarkets}${result.markets?.length ? `: ${result.markets.join(', ')}` : ''}`;
+    dataNode.append(price, facts, markets);
+    outlookNode.textContent = result.outlook
+      ? `${copy.mandiOutlook}: ₹${result.outlook.low.toLocaleString('en-IN')}–₹${result.outlook.high.toLocaleString('en-IN')} / quintal · ${result.outlook.direction === 'up' ? (lang === 'hi' ? 'रुझान ऊपर' : 'trend rising') : result.outlook.direction === 'down' ? (lang === 'hi' ? 'रुझान नीचे' : 'trend falling') : (lang === 'hi' ? 'रुझान स्थिर' : 'trend broadly steady')}. ${result.outlook.note}`
+      : copy.mandiNoTrend;
+    const source = document.createElement('span'); source.className = 'crop-price-source'; source.textContent = copy.mandiSource; dataNode.append(source);
+  } catch (error) {
+    dataNode.textContent = error.status === 503 ? copy.mandiNotConfigured : error.status === 404 ? copy.mandiNoData : copy.mandiFailure;
+    outlookNode.textContent = copy.mandiSource;
+  }
+}
+
+async function buildCropPlan() {
+  const button = $('#btnCropPlan');
+  button.disabled = true;
+  cropPlanHasRun = true;
+  try {
+    renderCropPlan();
+    await loadMandiPrice();
+  } finally { button.disabled = false; }
+}
+
+function forecastReportText() {
+  if (!weatherData || !currentPlace) return '';
+  const current = weatherData.current;
+  const unit = weatherData.current_units.temperature_2m || '°C';
+  const lines = [
+    `Mausam Saathi forecast — ${[currentPlace.name, currentPlace.admin, currentPlace.state, currentPlace.country].filter(Boolean).join(', ')}`,
+    `Updated: ${new Date().toLocaleString()}`,
+    `Now: ${Math.round(current.temperature_2m)}${unit}, feels like ${Math.round(current.apparent_temperature)}${unit}, humidity ${current.relative_humidity_2m}%, wind ${Math.round(current.wind_speed_10m)} ${weatherData.current_units.wind_speed_10m || ''}`,
+    `Air quality (US AQI): ${$('#airQualityIndex').textContent}`,
+    '7-day outlook:'
+  ];
+  const dailyTempUnit = weatherData.daily_units.temperature_2m_max || unit;
+  const rainUnit = weatherData.daily_units.precipitation_sum || 'mm';
+  weatherData.daily.time.forEach((date, i) => lines.push(`${date}: ${Math.round(weatherData.daily.temperature_2m_min[i])}°–${Math.round(weatherData.daily.temperature_2m_max[i])}${dailyTempUnit}, rain chance ${weatherData.daily.precipitation_probability_max[i] ?? 'N/A'}%, rain ${weatherData.daily.precipitation_sum[i] ?? 'N/A'} ${rainUnit}`));
+  lines.push('', 'Forecast estimates are informational and may change.');
+  return lines.join('\n');
+}
+
+async function shareForecast() {
+  const report = forecastReportText();
+  if (!report) return showMessage('Load a place forecast first.');
+  try {
+    if (navigator.share) await navigator.share({ title: 'Mausam Saathi forecast', text: report });
+    else if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(report); showMessage('Forecast copied to clipboard.'); }
+    else showMessage('Sharing is unavailable in this browser. Use Print / Save PDF.');
+  } catch (error) { if (error.name !== 'AbortError') showMessage('Could not share the forecast.'); }
+}
+
+function loadAlertHistoryLegacy() {
+  const list = $('#alertHistory');
+  if (!currentUser) { list.innerHTML = '<li>Sign in to view alert history.</li>'; return; }
+  api('/api/alerts/history').then(items => {
+    list.replaceChildren();
+    if (!items.length) { list.append(Object.assign(document.createElement('li'), { textContent: 'No alerts sent yet.' })); return; }
+    items.forEach(item => { const li = document.createElement('li'); li.textContent = `${new Date(item.sentAt).toLocaleString()} · ${item.placeName}: ${item.title}`; list.append(li); });
+  }).catch(() => { list.innerHTML = '<li>Alert history is temporarily unavailable.</li>'; });
+}
+
+function selectedAssistantLanguage() {
+  return assistantLanguage?.value || 'hi';
+}
+
+function selectedAssistantSpeechLocale() {
+  return assistantLanguages[selectedAssistantLanguage()]?.speech || 'hi-IN';
+}
+
+function updateAssistantLanguage() {
+  const language = selectedAssistantLanguage();
+  const option = assistantLanguage.selectedOptions[0];
+  assistantQuestion.placeholder = option.dataset.placeholder || assistantLanguages[language].placeholder;
+  try { localStorage.setItem('weather-assistant-language', language); } catch { /* Storage can be disabled in private browsing. */ }
+  if (assistantRecognition) assistantRecognition.lang = selectedAssistantSpeechLocale();
+  if (window.speechSynthesis) window.speechSynthesis.cancel();
+  const voiceAvailable = Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
+  assistantVoiceStatus.textContent = voiceAvailable
+    ? `${option.textContent} selected. Tap Speak, allow microphone access, then ask your question.`
+    : `${option.textContent} selected. Voice input is not supported here; type your question below.`;
+}
+
+function setupAssistantVoice() {
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRecognition) {
+    assistantVoiceButton.disabled = true;
+    assistantVoiceButton.title = 'Voice input is not supported in this browser. You can still type a question.';
+  } else {
+    assistantRecognition = new SpeechRecognition();
+    assistantRecognition.lang = selectedAssistantSpeechLocale();
+    assistantRecognition.continuous = false;
+    assistantRecognition.interimResults = false;
+    assistantRecognition.maxAlternatives = 1;
+    assistantRecognition.onstart = () => {
+      assistantRecognitionActive = true;
+      assistantVoiceButton.textContent = '⏹ Stop';
+      assistantVoiceStatus.textContent = 'Listening… speak your weather question.';
+    };
+    assistantRecognition.onresult = event => {
+      const transcript = event.results?.[0]?.[0]?.transcript?.trim();
+      if (!transcript) return;
+      assistantQuestion.value = transcript;
+      assistantVoiceStatus.textContent = `Heard: “${transcript}” — getting the forecast…`;
+      $('#assistantForm').requestSubmit();
+    };
+    assistantRecognition.onerror = event => {
+      const messages = {
+        'not-allowed': 'Microphone permission is blocked. Allow it in browser site settings, or type your question.',
+        'service-not-allowed': 'Speech recognition is unavailable. Type your question instead.',
+        'no-speech': 'I did not hear anything. Tap Speak and try again.'
+      };
+      assistantVoiceStatus.textContent = messages[event.error] || 'Voice input failed. You can type your question instead.';
+    };
+    assistantRecognition.onend = () => {
+      assistantRecognitionActive = false;
+      assistantVoiceButton.textContent = '🎙 Speak';
+    };
+  }
+  assistantVoiceButton.addEventListener('click', () => {
+    if (!assistantRecognition) return;
+    if (assistantRecognitionActive) assistantRecognition.stop();
+    else {
+      assistantRecognition.lang = selectedAssistantSpeechLocale();
+      try { assistantRecognition.start(); }
+      catch { assistantVoiceStatus.textContent = 'Voice input is already starting. Please wait a moment.'; }
+    }
+  });
+}
+
+function speakAssistantAnswer() {
+  if (!lastAssistantAnswer || !window.speechSynthesis || !window.SpeechSynthesisUtterance) {
+    assistantVoiceStatus.textContent = 'Spoken answers are not supported in this browser; the written answer is available above.';
+    return;
+  }
+  window.speechSynthesis.cancel();
+  const utterance = new window.SpeechSynthesisUtterance(lastAssistantAnswer);
+  utterance.lang = selectedAssistantSpeechLocale();
+  const languagePrefix = selectedAssistantLanguage();
+  const voice = window.speechSynthesis.getVoices().find(item => item.lang.toLowerCase().startsWith(languagePrefix));
+  if (voice) utterance.voice = voice;
+  utterance.onerror = () => { assistantVoiceStatus.textContent = 'Could not play audio. The written answer is still available.'; };
+  utterance.onstart = () => { assistantVoiceStatus.textContent = 'Playing the answer…'; };
+  utterance.onend = () => { assistantVoiceStatus.textContent = 'Answer finished. You can ask another question.'; };
+  window.speechSynthesis.speak(utterance);
+}
+
+async function askWeatherAssistant(event) {
   event.preventDefault();
   const button = $('#assistantForm button');
   button.disabled = true;
-  $('#assistantAnswer').textContent = 'Forecast dekh raha hoon…';
+  assistantSpeakButton.disabled = true;
+  lastAssistantAnswer = '';
+  assistantAnswer.textContent = 'Getting the forecast…';
   try {
-    const result = await api('/api/assistant', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: $('#assistantQuestion').value, place: currentPlace, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata' }) });
-    $('#assistantAnswer').textContent = result.answer;
-  } catch (error) { $('#assistantAnswer').textContent = error.message; }
+    const result = await api('/api/assistant', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: assistantQuestion.value, place: currentPlace, language: selectedAssistantLanguage(), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata' }) });
+    lastAssistantAnswer = result.answer;
+    assistantAnswer.textContent = result.answer;
+    assistantSpeakButton.disabled = !window.speechSynthesis || !window.SpeechSynthesisUtterance;
+    assistantVoiceStatus.textContent = 'You can read the answer or tap Listen to hear it.';
+  } catch (error) {
+    assistantAnswer.textContent = error.message;
+    assistantVoiceStatus.textContent = 'Try asking again, or check your connection.';
+  }
   finally { button.disabled = false; }
 }
 
-async function loadHistory(period) {
+async function loadHistoryLegacy(period) {
   if (!currentPlace) return;
   $('#historySummary').textContent = 'Loading historical patterns…';
   try {
@@ -394,10 +924,34 @@ function drawHistoryChart() {
   }
 }
 
-function updateAlertPlace() {
+function updateAlertPlaceLegacy() {
   const button = $('#btnAlerts');
   $('#alertPlace').textContent = currentPlace ? `Alerts for ${currentPlace.name}, ${currentPlace.country || 'selected location'}` : 'Select a location first.';
   button.disabled = !currentUser || !currentPlace || !pushRegistration;
+  const visual = $('#alertVisualStatus');
+  let state = 'setup', label = 'Sign in to enable alerts';
+  if (currentUser && !currentPlace) label = 'Choose a place to monitor';
+  else if (currentUser && alertSetupAvailable === false) label = 'Push service needs server setup';
+  else if (currentUser && currentPlace && alertSaved) { state = 'active'; label = 'Weather watch is active'; }
+  else if (currentUser && currentPlace && pushRegistration) { state = 'ready'; label = 'Ready to turn on'; }
+  else if (currentUser && currentPlace) label = 'Checking browser support';
+  visual.dataset.state = state;
+  $('#alertVisualStatusText').textContent = label;
+  $('#alertHistoryCount').textContent = currentUser ? 'Latest 10 · this account' : 'Sign in required';
+  $('#btnAlertsLabel').textContent = alertSaved ? 'Disable weather watch' : 'Enable weather watch';
+}
+
+function updateAlertThresholdLabelLegacy() {
+  $('#alertRainRule').textContent = `${Number($('#alertThreshold').value || 75)}% chance + ≥ 5 mm/hour`;
+  try { localStorage.setItem('mausam-alert-rain-threshold', $('#alertThreshold').value); } catch { /* Keep the setting for this page only. */ }
+}
+
+async function saveAlertSettingsLegacy() {
+  if (!alertSaved || !pushSubscription || !currentPlace) return;
+  try {
+    const result = await api('/api/alerts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ subscription: pushSubscription, place: currentPlace, rainThreshold: Number($('#alertThreshold').value) }) });
+    $('#alertStatus').textContent = `Weather watch updated for ${result.placeName}.`;
+  } catch (error) { $('#alertStatus').textContent = `Could not update this watch: ${error.message}`; }
 }
 
 function renderAccount(user) {
@@ -406,6 +960,7 @@ function renderAccount(user) {
   $('#btnAuth').hidden = Boolean(user);
   $('#btnLogout').hidden = !user;
   updateAlertPlace();
+  loadAlertHistory();
 }
 
 async function loadAccount() {
@@ -455,6 +1010,7 @@ async function logout() {
     renderAccount(null);
     alertSaved = false;
     pushSubscription = null;
+    updateAlertPlace();
     savedCities.textContent = 'Sign in to view and save places for your account.';
     $('#alertStatus').textContent = 'Sign in to manage alerts for your account.';
     showMessage('You are signed out. Weather search is still available.');
@@ -467,13 +1023,14 @@ function base64ToBytes(value) {
   return Uint8Array.from(raw, character => character.charCodeAt(0));
 }
 
-async function setupPush() {
+async function setupPushLegacy() {
   const status = $('#alertStatus');
   try {
     if (!currentUser) { status.textContent = 'Sign in to save alerts for your account.'; updateAlertPlace(); return; }
     const config = await api('/api/alerts/config');
-    if (!config.enabled) { status.textContent = 'To activate push: run npm run generate:vapid, add both keys to .env, then restart the server.'; return; }
-    if (!('serviceWorker' in navigator) || !('PushManager' in window)) { status.textContent = 'This browser does not support background push notifications.'; return; }
+    alertSetupAvailable = Boolean(config.enabled);
+    if (!config.enabled) { status.textContent = 'Server setup needed: add VAPID keys to the backend environment to activate push alerts.'; updateAlertPlace(); return; }
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) { status.textContent = 'This browser does not support background push notifications.'; alertSetupAvailable = false; updateAlertPlace(); return; }
     pushRegistration ||= await navigator.serviceWorker.register('/sw.js');
     const browserSubscription = await pushRegistration.pushManager.getSubscription();
     alertSaved = false;
@@ -482,13 +1039,13 @@ async function setupPush() {
       const ownership = await api(`/api/alerts/status?endpoint=${encodeURIComponent(browserSubscription.endpoint)}`);
       if (ownership.enabled) { pushSubscription = browserSubscription; alertSaved = true; }
     }
-    if (alertSaved) { $('#btnAlerts').textContent = 'Disable alerts'; status.textContent = 'Alerts are enabled for this account and browser.'; }
-    else { $('#btnAlerts').textContent = 'Enable alerts for this place'; status.textContent = 'Browser permission is required. Alerts are forecast-based, not official warnings.'; }
+    if (alertSaved) { status.textContent = 'Your account and this browser are subscribed to this watch.'; }
+    else { status.textContent = 'Allow browser notifications when prompted. Forecast alerts are estimates, not official warnings.'; }
     updateAlertPlace();
   } catch (error) { status.textContent = error.message; }
 }
 
-async function toggleAlerts() {
+async function toggleAlertsLegacy() {
   const button = $('#btnAlerts');
   button.disabled = true;
   try {
@@ -497,7 +1054,6 @@ async function toggleAlerts() {
       await pushSubscription.unsubscribe();
       pushSubscription = null;
       alertSaved = false;
-      button.textContent = 'Enable alerts for this place';
       $('#alertStatus').textContent = 'Alerts disabled for this browser.';
     } else {
       const permission = await Notification.requestPermission();
@@ -506,14 +1062,13 @@ async function toggleAlerts() {
       if (!pushSubscription) pushSubscription = await pushRegistration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: base64ToBytes((await api('/api/alerts/config')).publicKey) });
       const result = await api('/api/alerts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ subscription: pushSubscription, place: currentPlace, rainThreshold: Number($('#alertThreshold').value) }) });
       alertSaved = true;
-      button.textContent = 'Disable alerts';
       $('#alertStatus').textContent = `Forecast alerts enabled for ${result.placeName}.`;
     }
   } catch (error) { $('#alertStatus').textContent = error.message; }
   finally { updateAlertPlace(); }
 }
 
-async function loadRadar() {
+async function loadRadarLegacy() {
   if (!window.L) { $('#radarTime').textContent = 'Map library did not load.'; return; }
   try {
     const data = await api('/api/radar');
@@ -531,7 +1086,7 @@ async function loadRadar() {
   } catch (error) { $('#radarTime').textContent = error.message; }
 }
 
-function showRadarFrame(index) {
+function showRadarFrameLegacy(index) {
   const frame = radarFrames[index];
   if (!frame || !radarMap) return;
   if (radarLayer) radarMap.removeLayer(radarLayer);
@@ -541,7 +1096,7 @@ function showRadarFrame(index) {
   $('#radarTime').textContent = new Date(frame.time * 1000).toLocaleString([], { hour: 'numeric', minute: '2-digit', day: 'numeric', month: 'short' });
 }
 
-function toggleRadarPlay() {
+function toggleRadarPlayLegacy() {
   if (radarTimer) { clearInterval(radarTimer); radarTimer = null; $('#btnRadarPlay').textContent = '▶ Play'; return; }
   if (radarFrames.length < 2) return;
   $('#btnRadarPlay').textContent = '❚❚ Pause';
@@ -582,16 +1137,120 @@ async function useMyLocation() {
   );
 }
 
+// Independent language preferences for the weather tools below.
+const sectionLanguages = ['health', 'awareness', 'planner', 'alerts', 'radar', 'history'];
+const sectionCopy = {
+  health: {
+    en: { kicker:'HEALTH & WEATHER INDEX',title:'Take care outside',heat:'HEAT INDEX',uv:'UV INDEX',humidity:'HUMIDITY',humidityCaption:'Relative humidity',aqi:'AIR QUALITY · US AQI',foot:'Use this as a quick check before outdoor activity. AQI is a model estimate, not a nearby monitor reading.',heatHigh:'High heat: rest and hydrate',heatHot:'Hot: take shade breaks',heatOk:'Heat stress looks lower',uvMissing:'UV data unavailable from backup forecast',uvVery:'Very high: cover up',uvHigh:'High: use sun protection',uvModerate:'Moderate: limit midday sun',uvLow:'Low UV level' },
+    hi: { kicker:'स्वास्थ्य और मौसम सूचकांक',title:'बाहर सावधानी रखें',heat:'हीट इंडेक्स',uv:'यूवी इंडेक्स',humidity:'नमी',humidityCaption:'हवा में सापेक्ष नमी',aqi:'वायु गुणवत्ता · US AQI',foot:'बाहर जाने से पहले इसे त्वरित संकेत की तरह देखें। AQI मॉडल का अनुमान है, पास के मॉनिटर की रीडिंग नहीं।',heatHigh:'तेज़ गर्मी: आराम करें और पानी पिएँ',heatHot:'गर्मी है: छाँव में विराम लें',heatOk:'गर्मी का जोखिम कम दिख रहा है',uvMissing:'बैकअप पूर्वानुमान में UV डेटा उपलब्ध नहीं',uvVery:'बहुत अधिक: त्वचा ढकें',uvHigh:'अधिक: धूप से बचाव करें',uvModerate:'मध्यम: दोपहर की धूप सीमित रखें',uvLow:'UV स्तर कम' }
+  },
+  awareness: {
+    en: { kicker:'WEATHER AWARENESS',title:'Make a weather-smart plan',how:'How to use this',howText:'Check the score, read today’s main weather factor, then use the hourly forecast to choose a safer time. Conditions can change, so check again before leaving.',good:'70–100 · Better window',mid:'40–69 · Plan with care',low:'0–39 · Consider changing plans',head:'A lovely time to head out',short:'A short outing could work',cozy:'Make it a cozy day',rainUnknown:'Rain probability is unavailable. Check the sky and carry an umbrella if needed.',rain:'Rain is likely today. Carry an umbrella and keep plans flexible.',heat:'High heat is possible. Avoid strenuous outdoor activity in the hottest hours.',wind:'It may feel breezy. Choose a sheltered route and bring a light layer.',goodText:'Conditions look comfortable for a walk, errands or an outdoor break.',care:'Check the hourly outlook for a more comfortable time to head out.' },
+    hi: { kicker:'मौसम जागरूकता',title:'मौसम देखकर दिन की योजना बनाएँ',how:'इसे कैसे इस्तेमाल करें',howText:'स्कोर देखें, आज का मुख्य मौसम संकेत पढ़ें, फिर बेहतर समय चुनने के लिए घंटेवार पूर्वानुमान देखें। निकलने से पहले दोबारा जाँचें—मौसम बदल सकता है।',good:'70–100 · बेहतर समय',mid:'40–69 · सावधानी से योजना',low:'0–39 · योजना बदलने पर विचार करें',head:'बाहर जाने के लिए अच्छा समय',short:'थोड़ी देर बाहर जा सकते हैं',cozy:'आज आराम से घर पर रहें',rainUnknown:'बारिश की संभावना उपलब्ध नहीं है। आसमान देखकर छाता साथ रखें।',rain:'आज बारिश की संभावना है। छाता रखें और योजना लचीली रखें।',heat:'तेज़ गर्मी हो सकती है। सबसे गर्म समय में कठिन बाहरी काम से बचें।',wind:'हवा तेज़ लग सकती है। सुरक्षित रास्ता चुनें और हल्की जैकेट रखें।',goodText:'टहलने, काम निपटाने या थोड़ी देर बाहर रहने के लिए मौसम ठीक दिखता है।',care:'बाहर जाने का आरामदायक समय चुनने के लिए घंटेवार पूर्वानुमान देखें।' }
+  },
+  planner: {
+    en: { kicker:'SMART DAILY PLANNER',title:'Plan your best day out',subtitle:'Compare the coming forecast for travel and outdoor plans.',placeLabel:'FORECAST LOCATION',noPlace:'Choose a location above',activityLabel:'What are you planning?',activities:['Travel / commute','Outdoor outing','Errands / market visit','Walk / exercise'],summaryLabel:'BEST UPCOMING DAY',initialDate:'Choose a location to compare forecast days',initialReason:'The planner ranks the next seven days using rain, wind, heat and UV.',initialWindows:'Choose a location to compare the next seven forecast days.',foot:'A forecast-based planning aid, not a travel guarantee. Check local alerts and recheck conditions before you leave.',best:'Best fit',score:'Comfort score',hour:'Best time',rain:'Rain',wind:'Wind',temp:'Feels',noData:'Forecast details are incomplete. Check local conditions before planning.',date:d=>new Intl.DateTimeFormat('en',{weekday:'long',month:'short',day:'numeric'}).format(new Date(`${d}T12:00:00`)),reason:{travel:'Prioritizes lower rain and wind for the journey.',outing:'Balances rain, heat and wind for time outdoors.',errands:'Looks for a practical window with manageable rain and wind.',walk:'Gives extra weight to heat and UV for a comfortable walk.'}},
+    hi: { kicker:'स्मार्ट दैनिक योजनाकार',title:'बाहर जाने का बेहतर दिन चुनें',subtitle:'यात्रा और बाहरी कामों के लिए आने वाले दिनों का पूर्वानुमान तुलना करें।',placeLabel:'पूर्वानुमान का स्थान',noPlace:'ऊपर कोई स्थान चुनें',activityLabel:'आपकी योजना क्या है?',activities:['यात्रा / आना-जाना','बाहर घूमना','बाज़ार / ज़रूरी काम','टहलना / व्यायाम'],summaryLabel:'आने वाले दिनों में सबसे अच्छा दिन',initialDate:'दिनों की तुलना के लिए स्थान चुनें',initialReason:'यह अगले सात दिनों की बारिश, हवा, गर्मी और UV देखकर सुझाव देगा।',initialWindows:'अगले सात दिनों की तुलना के लिए स्थान चुनें।',foot:'यह पूर्वानुमान आधारित मदद है, यात्रा की गारंटी नहीं। निकलने से पहले स्थानीय अलर्ट और मौसम फिर जाँचें।',best:'सबसे अच्छा विकल्प',score:'आराम स्कोर',hour:'बेहतर समय',rain:'बारिश',wind:'हवा',temp:'महसूस',noData:'पूर्वानुमान की कुछ जानकारी उपलब्ध नहीं। योजना से पहले स्थानीय मौसम देखें।',date:d=>new Intl.DateTimeFormat('hi-IN',{weekday:'long',month:'short',day:'numeric'}).format(new Date(`${d}T12:00:00`)),reason:{travel:'यात्रा के लिए कम बारिश और हवा को प्राथमिकता।',outing:'बाहर समय के लिए बारिश, गर्मी और हवा का संतुलन।',errands:'कम बारिश और हवा वाला उपयोगी समय ढूँढता है।',walk:'आरामदायक सैर के लिए गर्मी और UV को अधिक महत्व।'}}
+  },
+  alerts: {
+    en:{kicker:'PERSONALIZED WEATHER WATCH',title:'Your weather watch',intro:'A quiet lookout for the weather risks that matter at your selected place.',statusTime:'SCHEDULED · NEXT 8 HOURS',placeLabel:'WATCHING LOCATION',placeTag:'ACCOUNT + BROWSER',what:'WHAT WE WATCH',schedule:'Scheduled checks about every 10 minutes',signals:'4 signals',rain:'Heavy rain',storm:'Thunderstorm',stormRule:'Storm probability ≥ 55%',wind:'Strong gusts',windRule:'Wind gusts ≥ 65 km/h',heat:'High heat',heatRule:'40°C + humidity ≥ 40%',sensitivity:'Rain sensitivity',sensitivityHint:'Send a rain alert from this chance',thresholdNote:'A lower threshold catches more rain events. Storm, wind and heat rules stay on.',enable:'Enable weather watch',disable:'Disable weather watch',history:'Recent alert activity',accountHistory:'Latest 10 · this account',signInHistory:'Sign in required',disclaimer:'Forecast-based notifications are estimates, not official emergency warnings. Your browser must allow notifications. Scheduled checks can be delayed.',noPlace:'Select a location first.',place:n=>`Alerts for ${n}`,setup:'Sign in, choose a place, and allow browser notifications to activate your watch.',required:'Sign in to enable alerts',choose:'Choose a place to monitor',server:'Push service needs server setup',active:'Weather watch is active',ready:'Ready to turn on',checking:'Checking browser support',updated:n=>`Weather watch updated for ${n}.`,disabled:'Alerts disabled for this browser.',enabled:n=>`Forecast alerts enabled for ${n}.`,permission:'Browser notification permission was not granted.',noHistory:'No alerts sent yet.',historyUnavailable:'Alert history is temporarily unavailable.',signInView:'Sign in to view alert history.'},
+    hi:{kicker:'आपके लिए मौसम निगरानी',title:'आपकी मौसम चौकसी',intro:'चुने हुए स्थान पर ज़रूरी मौसम जोखिमों पर नज़र रखें।',statusTime:'निर्धारित जाँच · अगले 8 घंटे',placeLabel:'निगरानी का स्थान',placeTag:'खाता + ब्राउज़र',what:'किन संकेतों पर नज़र है',schedule:'लगभग हर 10 मिनट में जाँच',signals:'4 संकेत',rain:'भारी बारिश',storm:'आंधी-तूफ़ान',stormRule:'तूफ़ान की संभावना ≥ 55%',wind:'तेज़ झोंके',windRule:'हवा के झोंके ≥ 65 किमी/घंटा',heat:'तेज़ गर्मी',heatRule:'40°C + नमी ≥ 40%',sensitivity:'बारिश अलर्ट की संवेदनशीलता',sensitivityHint:'इस संभावना से अलर्ट भेजें',thresholdNote:'कम सीमा रखने पर अधिक बारिश अलर्ट मिलेंगे। तूफ़ान, हवा और गर्मी के नियम चालू रहेंगे।',enable:'मौसम निगरानी चालू करें',disable:'मौसम निगरानी बंद करें',history:'हाल के अलर्ट',accountHistory:'नवीनतम 10 · यह खाता',signInHistory:'लॉगिन ज़रूरी',disclaimer:'पूर्वानुमान आधारित सूचनाएँ अनुमान हैं, आधिकारिक आपातकालीन चेतावनी नहीं। ब्राउज़र में नोटिफिकेशन अनुमति दें। निर्धारित जाँच में देरी हो सकती है।',noPlace:'पहले स्थान चुनें।',place:n=>`${n} के लिए अलर्ट`,setup:'निगरानी चालू करने के लिए लॉगिन करें, स्थान चुनें और ब्राउज़र नोटिफिकेशन की अनुमति दें।',required:'अलर्ट चालू करने के लिए लॉगिन करें',choose:'निगरानी के लिए स्थान चुनें',server:'पुश सेवा के लिए सर्वर सेटअप चाहिए',active:'मौसम निगरानी चालू है',ready:'चालू करने के लिए तैयार',checking:'ब्राउज़र सहायता जाँची जा रही है',updated:n=>`${n} के लिए मौसम निगरानी अपडेट हुई।`,disabled:'इस ब्राउज़र के लिए अलर्ट बंद हैं।',enabled:n=>`${n} के लिए पूर्वानुमान अलर्ट चालू हैं।`,permission:'ब्राउज़र नोटिफिकेशन की अनुमति नहीं मिली।',noHistory:'अभी तक कोई अलर्ट नहीं भेजा गया।',historyUnavailable:'अलर्ट इतिहास अभी उपलब्ध नहीं है।',signInView:'अलर्ट इतिहास देखने के लिए लॉगिन करें.'}
+  },
+  radar:{en:{kicker:'LIVE RAIN RADAR',title:'Recent rain around this location',refresh:'Refresh',play:'▶ Play',pause:'❚❚ Pause',loading:'Loading radar…',mapError:'Map library did not load.',foot:'Radar shows recent observations only; forecast panels show expected rain.'},hi:{kicker:'लाइव बारिश रडार',title:'इस स्थान के आसपास हाल की बारिश',refresh:'रिफ्रेश',play:'▶ चलाएँ',pause:'❚❚ रोकें',loading:'रडार लोड हो रहा है…',mapError:'मैप लोड नहीं हो पाया।',foot:'रडार हाल के अवलोकन दिखाता है; आगे की बारिश के लिए पूर्वानुमान देखें.'}},
+  history:{en:{kicker:'HISTORICAL ANALYTICS',title:'Weather patterns',range:['7 days','30 days','This season'],initial:'Choose a location to compare temperature and rainfall.',loading:'Loading historical patterns…',source:(a,b)=>`ERA5 model reanalysis · ${a} to ${b}. Recent data can be delayed by about 5 days.`,compare:'comparison unavailable',temp:(d)=>`${d>0?'+':''}${d}°C vs previous period`,rain:(d)=>`${d>0?'+':''}${d} mm rain vs previous period`,summary:(t,r,td,rd)=>`Avg ${t ?? '—'}°C · ${r} mm rain · ${td} · ${rd}`,error:'Historical data is temporarily unavailable.'},hi:{kicker:'पुराने मौसम का विश्लेषण',title:'मौसम के रुझान',range:['7 दिन','30 दिन','यह मौसम'],initial:'तापमान और बारिश की तुलना के लिए स्थान चुनें।',loading:'पुराने मौसम का डेटा लोड हो रहा है…',source:(a,b)=>`ERA5 मॉडल विश्लेषण · ${a} से ${b}। नया डेटा लगभग 5 दिन देर से आ सकता है।`,compare:'तुलना उपलब्ध नहीं',temp:d=>`पिछली अवधि से ${d>0?'+':''}${d}°C`,rain:d=>`पिछली अवधि से ${d>0?'+':''}${d} मिमी बारिश`,summary:(t,r,td,rd)=>`औसत ${t ?? '—'}°C · ${r} मिमी बारिश · ${td} · ${rd}`,error:'पुराने मौसम का डेटा अभी उपलब्ध नहीं है.'}}
+};
+function featureLang(section){return $(`#${section}Language`)?.value==='hi'?'hi':'en';}
+function txt(id,value){const el=$(`#${id}`);if(el)el.textContent=value;}
+function initFeatureLanguages(){sectionLanguages.forEach(section=>{const control=$(`#${section}Language`);if(!control)return;try{const saved=localStorage.getItem(`mausam-${section}-language`);if(saved==='hi'||saved==='en')control.value=saved;}catch{} control.addEventListener('change',()=>{try{localStorage.setItem(`mausam-${section}-language`,control.value);}catch{};applySectionLanguage(section);});applySectionLanguage(section);});}
+function applySectionLanguage(section){
+  const l=featureLang(section),c=sectionCopy[section][l];
+  if(section==='health'){for(const [id,key] of Object.entries({healthKicker:'kicker',healthTitle:'title',heatLabel:'heat',uvLabel:'uv',humidityLabel:'humidity',humidityCaption:'humidityCaption',aqiLabel:'aqi',healthFootnote:'foot'}))txt(id,c[key]); if(weatherData)renderHealthIndex(); if(currentPlace)loadAirQuality(currentPlace);}
+  if(section==='awareness'){for(const [id,key] of Object.entries({awarenessKicker:'kicker',awarenessTitle:'title',awarenessHowTitle:'how',awarenessHowText:'howText',awarenessGood:'good',awarenessMid:'mid',awarenessLow:'low'}))txt(id,c[key]);if(weatherData)renderActivityTip();}
+  if(section==='planner'){for(const [id,key] of Object.entries({plannerKicker:'kicker',plannerTitle:'title',plannerSubtitle:'subtitle',plannerPlaceLabel:'placeLabel',plannerActivityLabel:'activityLabel',plannerSummaryLabel:'summaryLabel',plannerFootnote:'foot'}))txt(id,c[key]);const select=$('#plannerActivity');[...select.options].forEach((o,i)=>o.textContent=c.activities[i]);if(!weatherData){txt('plannerPlace',c.noPlace);txt('plannerBestDate',c.initialDate);txt('plannerBestReason',c.initialReason);$('#plannerWindows').innerHTML=`<p>${c.initialWindows}</p>`;}else renderPlanner();}
+  if(section==='alerts'){for(const [id,key] of Object.entries({alertsKicker:'kicker',alertsTitle:'title',alertsIntro:'intro',alertStatusTime:'statusTime',alertsPlaceLabel:'placeLabel',alertsPlaceTag:'placeTag',alertsWhat:'what',alertsSchedule:'schedule',alertsSignals:'signals',alertRainTitle:'rain',alertStormTitle:'storm',alertStormRule:'stormRule',alertWindTitle:'wind',alertWindRule:'windRule',alertHeatTitle:'heat',alertHeatRule:'heatRule',alertRainSensitivity:'sensitivity',alertRainSensitivityHint:'sensitivityHint',alertThresholdNote:'thresholdNote',alertHistoryTitle:'history',alertDisclaimer:'disclaimer'}))txt(id,c[key]);$('#btnAlertsLabel').textContent=alertSaved?c.disable:c.enable;updateAlertThresholdLabel();updateAlertPlace();loadAlertHistory();if(!alertSaved)txt('alertStatus',c.setup);}
+  if(section==='radar'){for(const [id,key] of Object.entries({radarKicker:'kicker',radarTitle:'title',btnRadarRefresh:'refresh',radarFootnote:'foot'}))txt(id,c[key]);if(!radarTimer)txt('btnRadarPlay',c.play);else txt('btnRadarPlay',c.pause);if(!radarFrames.length)txt('radarTime',c.loading);}
+  if(section==='history'){for(const [id,key] of Object.entries({historyKicker:'kicker',historyTitle:'title'}))txt(id,c[key]);const select=$('#historyRange');[...select.options].forEach((o,i)=>o.textContent=c.range[i]);if(historyData)renderHistorySummary();else txt('historySummary',c.initial);txt('historySource',l==='hi'?'यह ऐतिहासिक मॉडल डेटा है; नया डेटा लगभग 5 दिन देर से आ सकता है।':'Model-based reanalysis can be delayed by several days.');}
+}
+
+function renderHealthIndex(){if(!weatherData)return;const c=sectionCopy.health[featureLang('health')],heatC=currentHeatC(),uv=weatherData.current.uv_index??weatherData.daily.uv_index_max[0],unit=ddlUnits.value==='F'?'F':'C',value=unit==='F'?heatC*9/5+32:heatC;$('#heatIndex').textContent=`${Math.round(value)}°${unit}`;txt('heatAdvice',heatC>=40?c.heatHigh:heatC>=32?c.heatHot:c.heatOk);$('#uvIndex').textContent=uv==null?'N/A':Number(uv).toFixed(1);txt('uvAdvice',uv==null?c.uvMissing:uv>=8?c.uvVery:uv>=6?c.uvHigh:uv>=3?c.uvModerate:c.uvLow);$('#healthHumidity').textContent=`${weatherData.current.relative_humidity_2m}%`;}
+async function loadAirQuality(place){const requestId=++airQualityRequest,l=featureLang('health'),h=l==='hi',label=[place.name,place.admin,place.state,place.country].filter(Boolean).join(', ');txt('airQualityLocation',`${h?'स्थान:':'For '}${label|| (h?'चुने हुए निर्देशांक':'selected coordinates')}`);$('#airQualityCard').dataset.aqiLevel='loading';txt('airQualityIndex','…');txt('airQualityCategory',h?'लोड हो रहा है':'Loading');txt('airQualityAdvice',h?'इस स्थान का AQI प्राप्त हो रहा है':'Fetching AQI for this location');try{const data=await api(`/api/air-quality?lat=${place.latitude}&lon=${place.longitude}`);if(requestId!==airQualityRequest)return;const aqi=data.usAqi==null?NaN:Number(data.usAqi),tiers=h?[{max:50,level:'good',name:'अच्छा',advice:'0–50: हवा की गुणवत्ता संतोषजनक; सामान्य बाहरी गतिविधि आमतौर पर ठीक है।'},{max:100,level:'moderate',name:'मध्यम',advice:'51–100: अधिकांश लोगों के लिए स्वीकार्य; संवेदनशील लोगों को भारी गतिविधि सीमित करनी चाहिए।'},{max:150,level:'sensitive',name:'संवेदनशील समूहों के लिए खराब',advice:'101–150: बच्चे, बुज़ुर्ग और हृदय/फेफड़ों के रोगी लंबे बाहरी परिश्रम को कम करें।'},{max:200,level:'unhealthy',name:'खराब',advice:'151–200: सभी प्रभावित हो सकते हैं; लंबे समय का बाहरी परिश्रम घटाएँ।'},{max:300,level:'very-unhealthy',name:'बहुत खराब',advice:'201–300: सभी के लिए जोखिम बढ़ा; कठिन बाहरी गतिविधि से बचें।'},{max:Infinity,level:'hazardous',name:'खतरनाक',advice:'301+: बाहर मेहनत से बचें और स्थानीय स्वास्थ्य सलाह मानें।'}]:[{max:50,level:'good',name:'Good',advice:'0–50: air is generally satisfactory; normal outdoor activity is usually okay.'},{max:100,level:'moderate',name:'Moderate',advice:'51–100: acceptable for most people; sensitive people should limit prolonged heavy outdoor activity.'},{max:150,level:'sensitive',name:'Unhealthy for sensitive groups',advice:'101–150: children, older adults, and people with heart or lung conditions should reduce prolonged outdoor exertion.'},{max:200,level:'unhealthy',name:'Unhealthy',advice:'151–200: everyone may be affected; reduce prolonged outdoor exertion.'},{max:300,level:'very-unhealthy',name:'Very unhealthy',advice:'201–300: health risk is increased for everyone; avoid strenuous outdoor activity.'},{max:Infinity,level:'hazardous',name:'Hazardous',advice:'301+: avoid outdoor exertion and follow local health advisories.'}],tier=tiers.find(x=>aqi<=x.max);$('#airQualityCard').dataset.aqiLevel=tier?.level||'unknown';txt('airQualityIndex',Number.isFinite(aqi)?String(Math.round(aqi)):'N/A');txt('airQualityCategory',tier?.name||(h?'अनुपलब्ध':'Unavailable'));const measured=data.time?new Date(data.time).toLocaleString(h?'hi-IN':'en-US'):'';txt('airQualityAdvice',Number.isFinite(aqi)?`${tier.advice} ${h?'मॉडल अनुमान':'Model estimate'}${measured?` (${measured})`:''}; ${h?'यह पास के मॉनिटर की रीडिंग नहीं है।':'not a nearby monitor reading.'}`:h?'इन निर्देशांकों के लिए AQI अभी उपलब्ध नहीं। बाद में फिर कोशिश करें।':'AQI is unavailable for these coordinates right now. Try again later.');}catch(error){if(requestId!==airQualityRequest)return;$('#airQualityCard').dataset.aqiLevel='unknown';txt('airQualityIndex','N/A');txt('airQualityCategory',l==='hi'?'अनुपलब्ध':'Unavailable');txt('airQualityAdvice',error.message);}}
+
+function renderActivityTip(){if(!weatherData)return;const c=sectionCopy.awareness[featureLang('awareness')],rain=weatherData.daily.precipitation_probability_max[0],wu=weatherData.current_units.wind_speed_10m||'',wind=weatherData.current.wind_speed_10m*(wu.includes('mph')||wu.includes('mp/h')?1.609:1),heat=currentHeatC(),score=Math.max(8,Math.round(92-Math.min(45,(rain??30)*.55)-Math.min(24,Math.max(0,wind-15)*1.2)-(heat>38?18:0)));txt('activityScore',`${score}/100`);txt('awarenessTitle',score>=72?c.head:score>=45?c.short:c.cozy);txt('activityText',rain==null?c.rainUnknown:rain>=55?c.rain:heat>=40?c.heat:wind>=28?c.wind:score>=72?c.goodText:c.care);}
+
+function renderPlanner(){if(!weatherData)return;const c=sectionCopy.planner[featureLang('planner')],h=featureLang('planner')==='hi',hourly=weatherData.hourly,daily=weatherData.daily,windUnit=weatherData.hourly_units.wind_speed_10m||'',windFactor=/mph|mp\/h/i.test(windUnit)?1.609:1,tempUnit=weatherData.hourly_units.apparent_temperature||weatherData.hourly_units.temperature_2m||'',tempF=tempUnit.includes('F'),activity=$('#plannerActivity').value||'travel',now=Date.now(),options=[];const times=hourly.time||[];for(let d=0;d<daily.time.length;d++){const date=daily.time[d],rows=times.map((time,index)=>({time,index})).filter(x=>x.time.startsWith(date)&&new Date(x.time).getTime()>=now);if(!rows.length)continue;let best=null;for(const row of rows){const i=row.index,rain=hourly.precipitation_probability?.[i],wind=(hourly.wind_speed_10m?.[i]||0)*windFactor, gust=(hourly.wind_gusts_10m?.[i]||hourly.wind_speed_10m?.[i]||0)*windFactor,raw=hourly.apparent_temperature?.[i]??hourly.temperature_2m?.[i]??20,temp=tempF?(raw-32)*5/9:raw,uv=hourly.uv_index?.[i]??0;let penalty=Math.min(52,(rain??25)*.55)+Math.min(25,Math.max(0,wind-12)*.8)+Math.min(22,Math.max(0,gust-35)*.35)+Math.min(22,Math.max(0,temp-29)*1.4)+Math.min(12,Math.max(0,uv-5)*1.2);if(activity==='travel')penalty=Math.min(100,Math.min(60,(rain??30)*.7)+Math.min(30,Math.max(0,gust-30)*.65)+Math.min(15,Math.max(0,temp-36)));if(activity==='walk')penalty=Math.min(100,Math.min(42,(rain??25)*.5)+Math.min(32,Math.max(0,temp-27)*2)+Math.min(20,Math.max(0,uv-4)*2)+Math.max(0,wind-22)*.4);const score=Math.max(5,Math.round(100-penalty));if(!best||score>best.score)best={...row,score,rain,wind:gust,temp};}if(best)options.push({date,...best});}options.sort((a,b)=>b.score-a.score);const best=options[0],container=$('#plannerWindows');txt('plannerPlace',[currentPlace?.name,currentPlace?.admin,currentPlace?.state].filter(Boolean).join(', ')||c.noPlace);container.replaceChildren();if(!best){txt('plannerBestDate',c.noData);txt('plannerBestReason','');container.innerHTML=`<p>${c.noData}</p>`;return;}txt('plannerBestDate',c.date(best.date));txt('plannerBestReason',`${c.best}: ${best.score}/100 · ${c.reason[activity]}`);options.slice(0,3).forEach((item,index)=>{const card=document.createElement('div');card.className=`planner-day${index===0?' planner-day--best':''}`;const heading=document.createElement('div');heading.className='planner-day__heading';const day=document.createElement('strong');day.textContent=c.date(item.date);const badge=document.createElement('span');badge.textContent=`${c.score} ${item.score}/100`;heading.append(day,badge);const details=document.createElement('div');details.className='planner-day__details';const when=new Date(item.time).toLocaleTimeString(h?'hi-IN':'en-US',{hour:'numeric',minute:'2-digit'});details.textContent=`${c.hour}: ${when} · ${c.rain}: ${item.rain??'—'}% · ${c.wind}: ${Math.round(item.wind)} km/h · ${c.temp}: ${Math.round(tempF?item.temp*9/5+32:item.temp)}°${tempF?'F':'C'}`;card.append(heading,details);container.append(card);});}
+
+function renderHistorySummary(){if(!historyData)return;const c=sectionCopy.history[featureLang('history')],current=historyData.stats,previous=historyData.comparison,td=current.meanTemperature==null||previous.meanTemperature==null?null:Math.round((current.meanTemperature-previous.meanTemperature)*10)/10,rd=Math.round((current.rainfall-previous.rainfall)*10)/10;txt('historySummary',c.summary(current.meanTemperature,current.rainfall,td==null?c.compare:c.temp(td),c.rain(rd)));txt('historySource',c.source(historyData.start,historyData.end));}
+async function loadHistory(period){if(!currentPlace)return;const c=sectionCopy.history[featureLang('history')];txt('historySummary',c.loading);try{historyData=await api(`/api/history?lat=${currentPlace.latitude}&lon=${currentPlace.longitude}&period=${encodeURIComponent(period)}`);renderHistorySummary();drawHistoryChart();}catch(error){txt('historySummary',featureLang('history')==='hi'?error.message:c.error);}}
+
+function updateAlertThresholdLabel(){const c=sectionCopy.alerts[featureLang('alerts')];txt('alertRainRule',`${Number($('#alertThreshold').value||75)}% ${featureLang('alerts')==='hi'?'संभावना +':'chance +'} ≥ 5 ${featureLang('alerts')==='hi'?'मिमी/घंटा':'mm/hour'}`);try{localStorage.setItem('mausam-alert-rain-threshold',$('#alertThreshold').value);}catch{}}
+function updateAlertPlace(){const c=sectionCopy.alerts[featureLang('alerts')],button=$('#btnAlerts');txt('alertPlace',currentPlace?c.place(`${currentPlace.name}, ${currentPlace.country|| (featureLang('alerts')==='hi'?'चुना हुआ स्थान':'selected location')}`):c.noPlace);button.disabled=!currentUser||!currentPlace||!pushRegistration;const visual=$('#alertVisualStatus');let state='setup',label=c.required;if(currentUser&&!currentPlace)label=c.choose;else if(currentUser&&alertSetupAvailable===false)label=c.server;else if(currentUser&&currentPlace&&alertSaved){state='active';label=c.active;}else if(currentUser&&currentPlace&&pushRegistration){state='ready';label=c.ready;}else if(currentUser&&currentPlace)label=c.checking;visual.dataset.state=state;txt('alertVisualStatusText',label);txt('alertHistoryCount',currentUser?c.accountHistory:c.signInHistory);txt('btnAlertsLabel',alertSaved?c.disable:c.enable);}
+function loadAlertHistory(){const c=sectionCopy.alerts[featureLang('alerts')],list=$('#alertHistory');if(!currentUser){list.replaceChildren(Object.assign(document.createElement('li'),{textContent:c.signInView}));return;}api('/api/alerts/history').then(items=>{list.replaceChildren();if(!items.length){list.append(Object.assign(document.createElement('li'),{textContent:c.noHistory}));return;}items.forEach(item=>{const li=document.createElement('li');li.textContent=`${new Date(item.sentAt).toLocaleString(featureLang('alerts')==='hi'?'hi-IN':'en-US')} · ${item.placeName}: ${item.title}`;list.append(li);});}).catch(()=>list.replaceChildren(Object.assign(document.createElement('li'),{textContent:c.historyUnavailable})));}
+async function saveAlertSettings(){if(!alertSaved||!pushSubscription||!currentPlace)return;const c=sectionCopy.alerts[featureLang('alerts')];try{const result=await api('/api/alerts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({subscription:pushSubscription,place:currentPlace,rainThreshold:Number($('#alertThreshold').value)})});txt('alertStatus',c.updated(result.placeName));}catch(error){txt('alertStatus',error.message);}}
+async function setupPush(){const c=sectionCopy.alerts[featureLang('alerts')],status=$('#alertStatus');try{if(!currentUser){status.textContent=c.setup;updateAlertPlace();return;}const config=await api('/api/alerts/config');alertSetupAvailable=Boolean(config.enabled);if(!config.enabled){status.textContent=featureLang('alerts')==='hi'?'पुश अलर्ट चालू करने के लिए सर्वर में VAPID keys जोड़ें।':'Server setup needed: add VAPID keys to activate push alerts.';updateAlertPlace();return;}if(!('serviceWorker'in navigator)||!('PushManager'in window)){status.textContent=featureLang('alerts')==='hi'?'यह ब्राउज़र बैकग्राउंड पुश नोटिफिकेशन नहीं देता।':'This browser does not support background push notifications.';alertSetupAvailable=false;updateAlertPlace();return;}pushRegistration||=await navigator.serviceWorker.register('/sw.js');const sub=await pushRegistration.pushManager.getSubscription();alertSaved=false;pushSubscription=null;if(sub){const own=await api(`/api/alerts/status?endpoint=${encodeURIComponent(sub.endpoint)}`);if(own.enabled){pushSubscription=sub;alertSaved=true;}}status.textContent=alertSaved?(featureLang('alerts')==='hi'?'आपका खाता और ब्राउज़र इस निगरानी के लिए जुड़े हैं।':'Your account and this browser are subscribed to this watch.'):(featureLang('alerts')==='hi'?'नोटिफिकेशन अनुमति दें। पूर्वानुमान अनुमान हैं, आधिकारिक चेतावनी नहीं।':'Allow browser notifications. Forecast alerts are estimates, not official warnings.');updateAlertPlace();}catch(error){status.textContent=error.message;}}
+async function toggleAlerts(){const button=$('#btnAlerts'),c=sectionCopy.alerts[featureLang('alerts')];button.disabled=true;try{if(alertSaved&&pushSubscription){await api('/api/alerts',{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({endpoint:pushSubscription.endpoint})});await pushSubscription.unsubscribe();pushSubscription=null;alertSaved=false;txt('alertStatus',c.disabled);}else{const permission=await Notification.requestPermission();if(permission!=='granted')throw new Error(c.permission);pushSubscription=await pushRegistration.pushManager.getSubscription();if(!pushSubscription)pushSubscription=await pushRegistration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:base64ToBytes((await api('/api/alerts/config')).publicKey)});const result=await api('/api/alerts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({subscription:pushSubscription,place:currentPlace,rainThreshold:Number($('#alertThreshold').value)})});alertSaved=true;txt('alertStatus',c.enabled(result.placeName));}}catch(error){txt('alertStatus',error.message);}finally{updateAlertPlace();}}
+
+async function loadRadar(){const c=sectionCopy.radar[featureLang('radar')];if(!window.L){txt('radarTime',c.mapError);return;}try{const data=await api('/api/radar');radarHost=data.host;radarFrames=data.frames||[];if(!radarMap){const coords=currentPlace?[currentPlace.latitude,currentPlace.longitude]:[25.6,85.1];radarMap=L.map('radarMap',{maxZoom:7,scrollWheelZoom:false}).setView(coords,6);L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap contributors'}).addTo(radarMap);}const slider=$('#radarFrame');slider.max=String(Math.max(radarFrames.length-1,0));slider.value=String(Math.max(radarFrames.length-1,0));showRadarFrame(Number(slider.value));}catch(error){txt('radarTime',error.message);}}
+function showRadarFrame(index){const frame=radarFrames[index];if(!frame||!radarMap)return;if(radarLayer)radarMap.removeLayer(radarLayer);radarLayer=L.tileLayer(`${radarHost}${frame.path}/256/{z}/{x}/{y}/2/1_1.png`,{opacity:.62,maxNativeZoom:7,maxZoom:7,attribution:'<a href="https://www.rainviewer.com/">RainViewer</a>'}).addTo(radarMap);$('#radarFrame').value=String(index);$('#radarTime').textContent=new Date(frame.time*1000).toLocaleString(featureLang('radar')==='hi'?'hi-IN':'en-US',{hour:'numeric',minute:'2-digit',day:'numeric',month:'short'});}
+function toggleRadarPlay(){const c=sectionCopy.radar[featureLang('radar')];if(radarTimer){clearInterval(radarTimer);radarTimer=null;txt('btnRadarPlay',c.play);return;}if(radarFrames.length<2)return;txt('btnRadarPlay',c.pause);radarTimer=setInterval(()=>{const slider=$('#radarFrame');showRadarFrame((Number(slider.value)+1)%radarFrames.length);},800);}
+
+$('#plannerActivity').addEventListener('change',renderPlanner);
 btnSearch.addEventListener('click', searchPlaces);
 txtSearch.addEventListener('keydown', event => { if (event.key === 'Enter') searchPlaces(); if (event.key === 'Escape') searchResults.hidden = true; });
 $('#btnLocate').addEventListener('click', useMyLocation);
-ddlUnits.addEventListener('change', () => { if (currentPlace) loadWeather(); });
+try {
+  const savedTemperatureUnit = localStorage.getItem('mausam-temperature-unit');
+  if (savedTemperatureUnit === 'C' || savedTemperatureUnit === 'F') ddlUnits.value = savedTemperatureUnit;
+} catch { /* Keep Celsius when local storage is unavailable. */ }
+ddlUnits.addEventListener('change', () => {
+  try { localStorage.setItem('mausam-temperature-unit', ddlUnits.value); } catch { /* Keep the selection for this page. */ }
+  if (currentPlace) loadWeather();
+});
 ddlDay.addEventListener('change', renderHourlyForecast);
 $('#farmCrop').addEventListener('change', renderFarmerAdvice);
+$('#farmStage').addEventListener('change', renderFarmerAdvice);
 $('#farmTask').addEventListener('change', renderFarmerAdvice);
-$('#assistantForm').addEventListener('submit', askHindiAssistant);
+try {
+  const savedFarmerLanguage = localStorage.getItem('mausam-farmer-language');
+  if (savedFarmerLanguage === 'hi' || savedFarmerLanguage === 'en') $('#farmLanguage').value = savedFarmerLanguage;
+} catch { /* Keep English when local storage is unavailable. */ }
+$('#farmLanguage').addEventListener('change', updateFarmerLanguage);
+updateFarmerLanguage();
+try {
+  const savedCropAdvisorLanguage = localStorage.getItem('mausam-crop-advisor-language');
+  if (savedCropAdvisorLanguage === 'hi' || savedCropAdvisorLanguage === 'en') $('#cropAdvisorLanguage').value = savedCropAdvisorLanguage;
+} catch { /* Keep English when local storage is unavailable. */ }
+updateCropAdvisorLanguage();
+$('#cropAdvisorLanguage').addEventListener('change', updateCropAdvisorLanguage);
+$('#btnCropPlan').addEventListener('click', buildCropPlan);
+['advisorCrop', 'advisorSoil', 'advisorPh', 'advisorIssue'].forEach(id => $(`#${id}`).addEventListener('change', () => {
+  if (!cropPlanHasRun) return;
+  renderCropPlan();
+  if (id === 'advisorCrop') loadMandiPrice();
+}));
+['advisorState', 'advisorDistrict'].forEach(id => $(`#${id}`).addEventListener('input', event => { event.currentTarget.dataset.autofilled = 'false'; }));
+$('#btnShareForecast').addEventListener('click', shareForecast);
+$('#btnPrintForecast').addEventListener('click', () => window.print());
+try {
+  const savedAssistantLanguage = localStorage.getItem('weather-assistant-language');
+  if (assistantLanguages[savedAssistantLanguage]) assistantLanguage.value = savedAssistantLanguage;
+} catch { /* Keep the default language when storage is unavailable. */ }
+updateAssistantLanguage();
+setupAssistantVoice();
+assistantLanguage.addEventListener('change', updateAssistantLanguage);
+assistantSpeakButton.addEventListener('click', speakAssistantAnswer);
+$('#assistantForm').addEventListener('submit', askWeatherAssistant);
 $('#historyRange').addEventListener('change', event => loadHistory(event.target.value));
 $('#btnAlerts').addEventListener('click', toggleAlerts);
+try {
+  const savedRainThreshold = localStorage.getItem('mausam-alert-rain-threshold');
+  if (['60', '75', '90'].includes(savedRainThreshold)) $('#alertThreshold').value = savedRainThreshold;
+} catch { /* Use the default threshold if storage is unavailable. */ }
+updateAlertThresholdLabel();
+$('#alertThreshold').addEventListener('change', () => {
+  updateAlertThresholdLabel();
+  if (alertSaved && pushSubscription) saveAlertSettings();
+});
+initFeatureLanguages();
 $('#btnRadarRefresh').addEventListener('click', loadRadar);
 $('#radarFrame').addEventListener('input', event => showRadarFrame(Number(event.target.value)));
 $('#btnRadarPlay').addEventListener('click', toggleRadarPlay);
@@ -603,6 +1262,7 @@ $('#btnLogout').addEventListener('click', logout);
 window.addEventListener('resize', drawHistoryChart);
 
 (async function startApp() {
+  if (await openBackendIfAvailable()) return;
   await registerAppWorker();
   await loadAccount();
   setupPush();
@@ -610,6 +1270,12 @@ window.addEventListener('resize', drawHistoryChart);
   const places = await loadSavedCities();
   if (places[0]) await loadWeather(places[0]);
   else {
+    let lastPlace = null;
+    try { lastPlace = JSON.parse(localStorage.getItem('mausam-last-place') || 'null'); } catch { /* Ignore invalid cached place data. */ }
+    if (lastPlace && Number.isFinite(Number(lastPlace.latitude)) && Number.isFinite(Number(lastPlace.longitude))) {
+      const loadedOfflinePlace = await loadWeather(lastPlace);
+      if (loadedOfflinePlace) return;
+    }
     try {
       const defaults = await api('/api/search?q=Patna');
       if (defaults[0]) await loadWeather(defaults[0]);

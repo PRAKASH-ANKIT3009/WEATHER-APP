@@ -1,6 +1,6 @@
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
-    const cache = await caches.open('mausam-saathi-shell-v1');
+    const cache = await caches.open('mausam-saathi-shell-v3');
     await cache.addAll(['/', '/style.css', '/script.js', '/manifest.webmanifest', '/assets/images/pwa-icon.svg', '/assets/images/pwa-icon-192.png', '/assets/images/pwa-icon-512.png']);
     await self.skipWaiting();
   })());
@@ -9,7 +9,7 @@ self.addEventListener('install', event => {
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {
     const names = await caches.keys();
-    await Promise.all(names.filter(name => name.startsWith('mausam-saathi-') && name !== 'mausam-saathi-shell-v1' && name !== 'mausam-saathi-weather-v1').map(name => caches.delete(name)));
+    await Promise.all(names.filter(name => name.startsWith('mausam-saathi-') && name !== 'mausam-saathi-shell-v3' && name !== 'mausam-saathi-weather-v1').map(name => caches.delete(name)));
     await self.clients.claim();
   })());
 });
@@ -39,7 +39,7 @@ self.addEventListener('fetch', event => {
     event.respondWith((async () => {
       try {
         const response = await fetch(request);
-        if (response.ok) (await caches.open('mausam-saathi-shell-v1')).put('/', response.clone());
+        if (response.ok) (await caches.open('mausam-saathi-shell-v3')).put('/', response.clone());
         return response;
       } catch { return (await caches.match('/')) || Response.error(); }
     })());
@@ -48,15 +48,15 @@ self.addEventListener('fetch', event => {
 
   if (url.pathname.startsWith('/assets/') || ['/style.css', '/script.js', '/manifest.webmanifest'].includes(url.pathname)) {
     event.respondWith((async () => {
-      const cache = await caches.open('mausam-saathi-shell-v1');
-      const cached = await cache.match(request);
-      if (cached) {
-        event.waitUntil(fetch(request).then(response => response.ok && cache.put(request, response)).catch(() => {}));
-        return cached;
+      const cache = await caches.open('mausam-saathi-shell-v3');
+      try {
+        const response = await fetch(request);
+        if (response.ok) await cache.put(request, response.clone());
+        return response;
+      } catch {
+        const cached = await cache.match(request);
+        return cached || Response.error();
       }
-      const response = await fetch(request);
-      if (response.ok) await cache.put(request, response.clone());
-      return response;
     })());
   }
 });

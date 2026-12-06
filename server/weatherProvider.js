@@ -2,6 +2,7 @@ import WeatherCache from './models/WeatherCache.js';
 
 const CACHE_MS = 3 * 60 * 60 * 1000;
 const STALE_MS = 36 * 60 * 60 * 1000;
+let openMeteoCooldownUntil = 0;
 
 function cacheKey(latitude, longitude, units, timezone) {
   return `forecast:${latitude.toFixed(2)}:${longitude.toFixed(2)}:${units}:${timezone}`;
@@ -144,13 +145,22 @@ export async function getWeatherForecast(latitude, longitude, units = 'C', timez
   const cached = await WeatherCache.findById(id).lean();
   if (cached && now - cached.fetchedAt.getTime() < CACHE_MS) return { ...cached.payload, cacheStatus: 'fresh' };
   let failure;
-  try {
-    const payload = await fetchOpenMeteo(cachedLatitude, cachedLongitude, units, timezone);
-    await WeatherCache.findByIdAndUpdate(id, { _id: id, payload, provider: 'Open-Meteo', fetchedAt: new Date(), expiresAt: new Date(now + STALE_MS) }, { upsert: true, setDefaultsOnInsert: true }).catch(error => { if (error.code !== 11000) throw error; });
-    return payload;
-  } catch (error) {
-    failure = error;
-    console.error(`[provider:weather] ${error.message}; trying MET Norway fallback.`);
+  if (now >= openMeteoCooldownUntil) {
+    try {
+      const payload = await fetchOpenMeteo(cachedLatitude, cachedLongitude, units, timezone);
+      await WeatherCache.findByIdAndUpdate(id, { _id: id, payload, provider: 'Open-Meteo', fetchedAt: new Date(), expiresAt: new Date(now + STALE_MS) }, { upsert: true, setDefaultsOnInsert: true }).catch(error => { if (error.code !== 11000) throw error; });
+      return payload;
+    } catch (error) {
+      failure = error;
+      if (/returned 429/.test(error.message)) {
+        const dailyLimit = /daily|tomorrow|limit exceeded/i.test(error.message);
+        openMeteoCooldownUntil = now + (dailyLimit ? 24 : 1) * 60 * 60_000;
+      }
+      console.error(`[provider:weather] ${error.message}; trying MET Norway fallback.`);
+    }
+  } else {
+    failure = new Error('Open-Meteo is temporarily rate-limited; using the backup provider.');
+    console.warn('[provider:weather] Open-Meteo cooldown is active; using MET Norway fallback.');
   }
   try {
     const payload = await fetchMetNorway(cachedLatitude, cachedLongitude, units, timezone);

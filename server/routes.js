@@ -1,14 +1,116 @@
 import { Router } from 'express';
 import mongoose from 'mongoose';
+import { timingSafeEqual } from 'node:crypto';
 import SavedPlace from './models/SavedPlace.js';
 import AlertSubscription from './models/AlertSubscription.js';
 import User from './models/User.js';
 import { createSession, destroySession, hashPassword, requireAuth, verifyPassword } from './auth.js';
 import { getWeatherForecast } from './weatherProvider.js';
+import { dispatchAlerts } from './alertService.js';
 
 const router = Router();
+const airQualityCache = new Map();
+const mandiPriceCache = new Map();
 const DAY_MS = 24 * 60 * 60 * 1000;
 const INDIA_ZONE = 'Asia/Kolkata';
+const ASSISTANT_TEXT = {
+  en: {
+    days: ['Today', 'Tomorrow', 'The day after tomorrow'],
+    conditions: ['clear skies', 'partly cloudy', 'cloudy', 'fog', 'rain', 'thunderstorms', 'changing weather'],
+    rain: (day, place, chance, amount) => `${day} in ${place}, the chance of rain is ${chance}%; the forecast shows about ${amount} mm.`,
+    lowRain: (day, place, chance, amount) => `${day} in ${place}, rain is less likely (${chance}%); the forecast shows about ${amount} mm.`,
+    noProbability: (day, place, condition) => `${day} in ${place}, rain probability is unavailable. The forecast indicates ${condition}.`,
+    summary: (day, place, condition, min, max, chance) => `${day} in ${place}: ${condition}, with temperatures around ${min}°C to ${max}°C. Rain chance: ${chance}.`,
+    storm: chance => ` Thunderstorm signal is up to ${chance}%.`,
+    unavailable: 'unavailable',
+    emptyQuestion: 'Type or say a weather question first.',
+    locationError: 'Place search is temporarily unavailable.',
+    forecastError: 'The forecast is temporarily unavailable. Please try again shortly.',
+    notFound: place => `I couldn't find ${place}. Check the spelling or add its district/state.`,
+    badPlace: 'Select a place first, or include a city name in your question.',
+    noForecast: 'That date is outside the available forecast. Ask about today, tomorrow, or the day after tomorrow.'
+  },
+  hi: {
+    days: ['आज', 'कल', 'परसों'],
+    conditions: ['साफ़ आसमान', 'आंशिक बादल', 'बादल', 'कोहरा', 'बारिश', 'गरज-बिजली', 'बदलता मौसम'],
+    rain: (day, place, chance, amount) => `${day} ${place} में बारिश की संभावना ${chance}% है; अनुमानित बारिश ${amount} mm है।`,
+    lowRain: (day, place, chance, amount) => `${day} ${place} में बारिश की संभावना कम (${chance}%) है; अनुमानित बारिश ${amount} mm है।`,
+    noProbability: (day, place, condition) => `${day} ${place} के लिए बारिश की संभावना उपलब्ध नहीं है। मौसम ${condition} रहने का अनुमान है।`,
+    summary: (day, place, condition, min, max, chance) => `${day} ${place} का मौसम ${condition} रहेगा। तापमान लगभग ${min}°C से ${max}°C रहेगा। बारिश की संभावना ${chance} है।`,
+    storm: chance => ` गरज-बिजली का संकेत ${chance}% तक है।`,
+    unavailable: 'उपलब्ध नहीं',
+    emptyQuestion: 'पहले मौसम से जुड़ा सवाल लिखें या बोलें।',
+    locationError: 'जगह की खोज अभी उपलब्ध नहीं है।',
+    forecastError: 'पूर्वानुमान अभी उपलब्ध नहीं है। थोड़ी देर बाद फिर कोशिश करें।',
+    notFound: place => `${place} का स्थान नहीं मिला। वर्तनी जाँचें या जिला/राज्य जोड़ें।`,
+    badPlace: 'पहले जगह चुनें या सवाल में शहर का नाम लिखें।',
+    noForecast: 'उस तारीख का पूर्वानुमान उपलब्ध नहीं है। आज, कल या परसों के बारे में पूछें।'
+  },
+  bn: {
+    days: ['আজ', 'আগামীকাল', 'পরশু'],
+    conditions: ['পরিষ্কার আকাশ', 'আংশিক মেঘলা', 'মেঘলা', 'কুয়াশা', 'বৃষ্টি', 'বজ্রঝড়', 'পরিবর্তনশীল আবহাওয়া'],
+    rain: (day, place, chance, amount) => `${day} ${place}-এ বৃষ্টির সম্ভাবনা ${chance}%; প্রায় ${amount} mm বৃষ্টি হতে পারে।`,
+    lowRain: (day, place, chance, amount) => `${day} ${place}-এ বৃষ্টির সম্ভাবনা কম (${chance}%); প্রায় ${amount} mm বৃষ্টি হতে পারে।`,
+    noProbability: (day, place, condition) => `${day} ${place}-এর বৃষ্টির সম্ভাবনা পাওয়া যায়নি। আবহাওয়া ${condition} থাকার ইঙ্গিত আছে।`,
+    summary: (day, place, condition, min, max, chance) => `${day} ${place}-এর আবহাওয়া ${condition} থাকবে। তাপমাত্রা প্রায় ${min}°C–${max}°C; বৃষ্টির সম্ভাবনা ${chance}।`,
+    storm: chance => ` বজ্রঝড়ের সংকেত ${chance}% পর্যন্ত।`,
+    unavailable: 'পাওয়া যায়নি',
+    emptyQuestion: 'আগে আবহাওয়া সম্পর্কে প্রশ্ন লিখুন বা বলুন।',
+    locationError: 'স্থান অনুসন্ধান এখন উপলভ্য নয়।',
+    forecastError: 'আবহাওয়ার পূর্বাভাস এখন পাওয়া যাচ্ছে না। একটু পরে আবার চেষ্টা করুন।',
+    notFound: place => `${place} স্থানটি পাওয়া যায়নি। বানান পরীক্ষা করুন বা জেলা/রাজ্য যোগ করুন।`,
+    badPlace: 'আগে একটি স্থান বেছে নিন, অথবা প্রশ্নে শহরের নাম লিখুন।',
+    noForecast: 'ওই দিনের পূর্বাভাস নেই। আজ, আগামীকাল বা পরশু সম্পর্কে জিজ্ঞাসা করুন।'
+  },
+  ta: {
+    days: ['இன்று', 'நாளை', 'நாளை மறுநாள்'],
+    conditions: ['தெளிவான வானம்', 'ஓரளவு மேகம்', 'மேகமூட்டம்', 'மூடுபனி', 'மழை', 'இடியுடன் கூடிய மழை', 'மாறும் வானிலை'],
+    rain: (day, place, chance, amount) => `${day} ${place}-இல் மழை வாய்ப்பு ${chance}%; சுமார் ${amount} mm மழை எதிர்பார்க்கப்படுகிறது.`,
+    lowRain: (day, place, chance, amount) => `${day} ${place}-இல் மழை வாய்ப்பு குறைவு (${chance}%); சுமார் ${amount} mm மழை கணிக்கப்பட்டுள்ளது.`,
+    noProbability: (day, place, condition) => `${day} ${place}-க்கான மழை வாய்ப்பு கிடைக்கவில்லை. வானிலை ${condition} எனக் கணிக்கப்பட்டுள்ளது.`,
+    summary: (day, place, condition, min, max, chance) => `${day} ${place}-இல் ${condition}. வெப்பநிலை ${min}°C முதல் ${max}°C வரை; மழை வாய்ப்பு ${chance}.`,
+    storm: chance => ` இடியுடன் கூடிய மழை சிக்னல் ${chance}% வரை உள்ளது.`,
+    unavailable: 'கிடைக்கவில்லை',
+    emptyQuestion: 'முதலில் வானிலை கேள்வியைத் தட்டச்சு செய்யவும் அல்லது பேசவும்.',
+    locationError: 'இடத் தேடல் தற்போது கிடைக்கவில்லை.',
+    forecastError: 'வானிலை முன்னறிவிப்பு தற்போது கிடைக்கவில்லை. சிறிது நேரம் கழித்து முயற்சிக்கவும்.',
+    notFound: place => `${place} இடம் கிடைக்கவில்லை. எழுத்துப்பிழையைச் சரிபார்க்கவும் அல்லது மாவட்டம்/மாநிலத்தைச் சேர்க்கவும்.`,
+    badPlace: 'முதலில் ஓர் இடத்தைத் தேர்ந்தெடுக்கவும் அல்லது கேள்வியில் நகரத்தின் பெயரைச் சேர்க்கவும்.',
+    noForecast: 'அந்த நாளுக்கான முன்னறிவிப்பு இல்லை. இன்று, நாளை அல்லது நாளை மறுநாள் பற்றிக் கேளுங்கள்.'
+  },
+  te: {
+    days: ['ఈరోజు', 'రేపు', 'ఎల్లుండి'],
+    conditions: ['ఆకాశం నిర్మలంగా', 'కొంత మేఘావృతం', 'మేఘావృతం', 'పొగమంచు', 'వర్షం', 'ఉరుములతో కూడిన వర్షం', 'మారే వాతావరణం'],
+    rain: (day, place, chance, amount) => `${day} ${place}లో వర్షం వచ్చే అవకాశం ${chance}%; సుమారు ${amount} mm వర్షం ఉండవచ్చు.`,
+    lowRain: (day, place, chance, amount) => `${day} ${place}లో వర్షం వచ్చే అవకాశం తక్కువ (${chance}%); సుమారు ${amount} mm వర్షం అంచనా.`,
+    noProbability: (day, place, condition) => `${day} ${place}కు వర్ష సంభావ్యత అందుబాటులో లేదు. వాతావరణం ${condition}గా ఉండవచ్చు.`,
+    summary: (day, place, condition, min, max, chance) => `${day} ${place}లో వాతావరణం ${condition}గా ఉంటుంది. ఉష్ణోగ్రత ${min}°C–${max}°C; వర్షం అవకాశం ${chance}.`,
+    storm: chance => ` ఉరుముల సూచన ${chance}% వరకు ఉంది.`,
+    unavailable: 'అందుబాటులో లేదు',
+    emptyQuestion: 'ముందుగా వాతావరణ ప్రశ్నను టైప్ చేయండి లేదా చెప్పండి.',
+    locationError: 'ప్రదేశం శోధన తాత్కాలికంగా అందుబాటులో లేదు.',
+    forecastError: 'వాతావరణ సూచన తాత్కాలికంగా అందుబాటులో లేదు. కొద్దిసేపటి తర్వాత మళ్లీ ప్రయత్నించండి.',
+    notFound: place => `${place} ప్రదేశం కనబడలేదు. స్పెల్లింగ్ సరిచూడండి లేదా జిల్లా/రాష్ట్రం జోడించండి.`,
+    badPlace: 'ముందుగా ప్రదేశాన్ని ఎంచుకోండి లేదా ప్రశ్నలో నగరం పేరు రాయండి.',
+    noForecast: 'ఆ తేదీకి సూచన అందుబాటులో లేదు. ఈరోజు, రేపు లేదా ఎల్లుండి గురించి అడగండి.'
+  },
+  mr: {
+    days: ['आज', 'उद्या', 'परवा'],
+    conditions: ['निरभ्र आकाश', 'अंशतः ढगाळ', 'ढगाळ', 'धुके', 'पाऊस', 'मेघगर्जना', 'बदलते हवामान'],
+    rain: (day, place, chance, amount) => `${day} ${place} येथे पावसाची शक्यता ${chance}% आहे; अंदाजे ${amount} mm पाऊस अपेक्षित आहे.`,
+    lowRain: (day, place, chance, amount) => `${day} ${place} येथे पावसाची शक्यता कमी (${chance}%) आहे; अंदाजे ${amount} mm पाऊस अपेक्षित आहे.`,
+    noProbability: (day, place, condition) => `${day} ${place} येथील पावसाची शक्यता उपलब्ध नाही. हवामान ${condition} असेल.`,
+    summary: (day, place, condition, min, max, chance) => `${day} ${place} येथील हवामान ${condition} असेल. तापमान ${min}°C ते ${max}°C; पावसाची शक्यता ${chance}.`,
+    storm: chance => ` मेघगर्जनेचा संकेत ${chance}% पर्यंत आहे.`,
+    unavailable: 'उपलब्ध नाही',
+    emptyQuestion: 'आधी हवामानाचा प्रश्न लिहा किंवा बोला.',
+    locationError: 'ठिकाण शोध सध्या उपलब्ध नाही.',
+    forecastError: 'हवामानाचा अंदाज सध्या उपलब्ध नाही. थोड्या वेळाने पुन्हा प्रयत्न करा.',
+    notFound: place => `${place} हे ठिकाण सापडले नाही. स्पेलिंग तपासा किंवा जिल्हा/राज्य जोडा.`,
+    badPlace: 'आधी ठिकाण निवडा किंवा प्रश्नात शहराचे नाव लिहा.',
+    noForecast: 'त्या तारखेचा अंदाज उपलब्ध नाही. आज, उद्या किंवा परवा याबद्दल विचारा.'
+  }
+};
 
 async function fetchJson(url) {
   let response;
@@ -115,7 +217,102 @@ router.get('/weather', async (req, res) => {
     const forecast = await getWeatherForecast(latitude, longitude, req.query.units === 'F' ? 'F' : 'C', timezone);
     if (forecast.backupProvider || forecast.cacheStatus === 'stale') res.set('X-Weather-Source', forecast.source || forecast.cacheStatus);
     res.json(forecast);
-  } catch (error) { logProviderFailure('weather', error); res.status(502).json({ error: 'Weather data is temporarily unavailable.' }); }
+  } catch (error) {
+    logProviderFailure('weather', error);
+    const limited = /429|rate.?limit/i.test(error?.message || '');
+    res.status(502).json({ error: limited ? 'Weather provider has temporarily limited requests. Wait a little and retry; cached forecasts may still be available.' : 'Weather data is temporarily unavailable.' });
+  }
+});
+
+router.get('/air-quality', async (req, res) => {
+  const latitude = Number(req.query.lat), longitude = Number(req.query.lon);
+  if (!validCoordinates(latitude, longitude)) return res.status(400).json({ error: 'Valid coordinates are required.' });
+  const key = `${latitude.toFixed(2)},${longitude.toFixed(2)}`;
+  const cached = airQualityCache.get(key);
+  if (cached && Date.now() - cached.at < 30 * 60_000) return res.json(cached.value);
+  const url = new URL('https://air-quality-api.open-meteo.com/v1/air-quality');
+  url.search = new URLSearchParams({ latitude: String(latitude), longitude: String(longitude), current: 'us_aqi,pm2_5,pm10', timezone: 'auto' });
+  try {
+    const data = await fetchJson(url);
+    const value = { usAqi: data.current?.us_aqi ?? null, pm25: data.current?.pm2_5 ?? null, pm10: data.current?.pm10 ?? null, time: data.current?.time ?? null };
+    airQualityCache.set(key, { at: Date.now(), value });
+    if (airQualityCache.size > 300) airQualityCache.delete(airQualityCache.keys().next().value);
+    res.set('Cache-Control', 'public, max-age=1800').json(value);
+  } catch (error) { logProviderFailure('air-quality', error); res.status(502).json({ error: 'Air quality data is temporarily unavailable.' }); }
+});
+
+router.get('/agriculture/market-price', async (req, res) => {
+  const state = String(req.query.state || '').trim().slice(0, 80);
+  const district = String(req.query.district || '').trim().slice(0, 80);
+  const crop = String(req.query.crop || '').trim().slice(0, 60);
+  if (!state || !district || !crop) return res.status(400).json({ error: 'State, district and crop are required for a local mandi lookup.' });
+  if (!process.env.DATA_GOV_IN_API_KEY) return res.status(503).json({ error: 'Mandi prices need a free data.gov.in API key. Add DATA_GOV_IN_API_KEY to the backend environment and restart/redeploy.' });
+  const cacheKey = `${state.toLowerCase()}|${district.toLowerCase()}|${crop.toLowerCase()}`;
+  const cached = mandiPriceCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < 30 * 60_000) return res.json(cached.value);
+  const url = new URL('https://api.data.gov.in/resource/9ef84268-d588-465a-a308-a864a43d0070');
+  url.search = new URLSearchParams({
+    'api-key': process.env.DATA_GOV_IN_API_KEY, format: 'json', limit: '1000',
+    'filters[state]': state, 'filters[commodity]': crop, 'sort[arrival_date]': 'desc'
+  });
+  try {
+    const response = await fetchJson(url);
+    const clean = value => String(value || '').toLowerCase().replace(/district|\b(dt|dist)\b/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+    const wantedDistrict = clean(district);
+    const rows = (response.records || []).filter(row => {
+      const rowDistrict = clean(row.district);
+      return rowDistrict && (rowDistrict === wantedDistrict || rowDistrict.includes(wantedDistrict) || wantedDistrict.includes(rowDistrict)) && Number(row.modal_price) > 0;
+    });
+    if (!rows.length) return res.status(404).json({ error: `No recent ${crop} mandi records found for ${district}, ${state}. Try the district name used by AGMARKNET.` });
+    const parseDate = raw => {
+      const value = String(raw || '');
+      const dmy = value.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+      return dmy ? `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}` : value.slice(0, 10);
+    };
+    const dates = rows.map(row => parseDate(row.arrival_date)).filter(Boolean).sort();
+    const latestDate = dates.at(-1);
+    const latestRows = rows.filter(row => parseDate(row.arrival_date) === latestDate);
+    const median = values => {
+      const nums = values.map(Number).filter(Number.isFinite).sort((a, b) => a - b);
+      return nums.length ? (nums.length % 2 ? nums[(nums.length - 1) / 2] : (nums[nums.length / 2 - 1] + nums[nums.length / 2]) / 2) : null;
+    };
+    const daily = new Map();
+    for (const row of rows) {
+      const date = parseDate(row.arrival_date);
+      const group = daily.get(date) || [];
+      group.push(Number(row.modal_price));
+      daily.set(date, group);
+    }
+    const series = [...daily.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, prices]) => ({ date, price: median(prices) })).filter(item => item.price != null).slice(-14);
+    let outlook = null;
+    if (series.length >= 3) {
+      const origin = Date.parse(`${series[0].date}T00:00:00Z`);
+      const points = series.map(item => ({ x: (Date.parse(`${item.date}T00:00:00Z`) - origin) / 86_400_000, y: item.price }));
+      const meanX = points.reduce((sum, p) => sum + p.x, 0) / points.length;
+      const meanY = points.reduce((sum, p) => sum + p.y, 0) / points.length;
+      const denom = points.reduce((sum, p) => sum + (p.x - meanX) ** 2, 0);
+      const slope = denom ? points.reduce((sum, p) => sum + (p.x - meanX) * (p.y - meanY), 0) / denom : 0;
+      const currentX = points.at(-1).x;
+      const projected = Math.max(0, meanY + slope * (currentX + 7 - meanX));
+      const residual = Math.sqrt(points.reduce((sum, p) => sum + (p.y - (meanY + slope * (p.x - meanX))) ** 2, 0) / points.length);
+      outlook = { days: 7, low: Math.max(0, Math.round(projected - residual)), high: Math.round(projected + residual), direction: slope > 1 ? 'up' : slope < -1 ? 'down' : 'stable', dataPoints: series.length, note: 'Simple recent-trend scenario, not a guaranteed or official price forecast.' };
+    }
+    const value = {
+      state, district, crop, latestDate,
+      modalPrice: Math.round(median(latestRows.map(row => row.modal_price))),
+      minPrice: Math.round(median(latestRows.map(row => row.min_price))),
+      maxPrice: Math.round(median(latestRows.map(row => row.max_price))),
+      marketCount: new Set(latestRows.map(row => row.market).filter(Boolean)).size,
+      markets: [...new Set(latestRows.map(row => row.market).filter(Boolean))].slice(0, 5),
+      outlook, source: 'AGMARKNET via data.gov.in', unit: '₹/quintal'
+    };
+    mandiPriceCache.set(cacheKey, { at: Date.now(), value });
+    if (mandiPriceCache.size > 250) mandiPriceCache.delete(mandiPriceCache.keys().next().value);
+    res.set('Cache-Control', 'public, max-age=1800').json(value);
+  } catch (error) {
+    logProviderFailure('mandi-price', error);
+    res.status(502).json({ error: 'Official mandi price data is temporarily unavailable. Try again later.' });
+  }
 });
 
 router.get('/radar', async (_req, res) => {
@@ -170,70 +367,99 @@ router.get('/history', async (req, res) => {
   } catch { res.status(502).json({ error: 'Historical data is temporarily unavailable for this place.' }); }
 });
 
+function normalizePlaceQuery(query, language) {
+  const suffixes = {
+    bn: ['তে', 'এ'],
+    ta: ['யில்', 'இல்', 'க்கு'],
+    te: ['లో', 'కు'],
+    mr: ['मध्ये']
+  }[language] || [];
+  return query.split(/\s+/).map(token => {
+    for (const suffix of suffixes) {
+      if (token.length > suffix.length + 2 && token.endsWith(suffix)) return token.slice(0, -suffix.length);
+    }
+    return token;
+  }).join(' ').trim();
+}
+
 router.post('/assistant', async (req, res) => {
   const question = String(req.body?.question || '').trim();
-  if (!question) return res.status(400).json({ error: 'Apna sawaal likhein.' });
-  // Strip common Hindi/English weather and grammar terms, leaving a city name
-  // intact in either Latin or Devanagari (e.g. Sitamarhi / सीतामढ़ी).
+  const language = ['en', 'hi', 'bn', 'ta', 'te', 'mr'].includes(req.body?.language) ? req.body.language : 'hi';
+  const copy = ASSISTANT_TEXT[language];
+  if (!question) return res.status(400).json({ error: copy.emptyQuestion });
+  const localizedWords = {
+    bn: 'আজ আগামীকাল কাল পরশু আবহাওয়া আবহাওয়া বৃষ্টি বৃষ্টির বৃষ্টিপাত হবে হবে কি তে এ এর মধ্যে কেমন তাপমাত্রা বলুন জানাও কত',
+    ta: 'இன்று நாளை மறுநாள் நாளை வானிலை மழை பெய்யுமா பெய்யும் இல் பற்றி எப்படி வெப்பநிலை சொல்லுங்கள் கூறுங்கள் என்ன',
+    te: 'ఈరోజు ఈ రోజు రేపు ఎల్లుండి వాతావరణం వర్షం వాన పడుతుందా పడుతుంది లో గురించి ఎలా ఉష్ణోగ్రత చెప్పండి ఎంత',
+    mr: 'आज उद्या परवा हवामान पाऊस पडेल मध्ये येथे काय कसे कशी तापमान सांगा किती'
+  };
   const stopWords = new Set((
     'kal aaj parso tomorrow today day after mein me par ka ki ke ko se kya hogi hoga hoge hai hain ho weather mausam forecast temperature temp baarish barish rain rainfall pani batao bataiye bata dena kitna kitni kaisa kaisi rahega rahegi rahe chance thand thandi garmi garam aandhi toofan hawa tez zyada zyaada kam will it be is there in at please tell me ' +
-    'कल आज परसों में मे पर का की के को से क्या होगी होगा होंगे है हैं मौसम पूर्वानुमान तापमान बारिश वर्षा बरसात पानी बताओ बताइए बताना कितना कितनी कैसा कैसी रहेगा रहेगी रहेंगे संभावना अगले दिन तेज हवा आंधी तूफान ठंड ठंडी गर्मी गर्म गरम ज्यादा अधिक कम पड़ेगी पड़ेगा मिलेगी मिलेगा'
+    'कल आज परसों में मे पर का की के को से क्या होगी होगा होंगे है हैं मौसम पूर्वानुमान तापमान बारिश वर्षा बरसात पानी बताओ बताइए बताना कितना कितनी कैसा कैसी रहेगा रहेगी रहेंगे संभावना अगले दिन तेज हवा आंधी तूफान ठंड ठंडी गर्मी गर्म गरम ज्यादा अधिक कम पड़ेगी पड़ेगा मिलेगी मिलेगा ' +
+    (localizedWords[language] || '')
   ).toLowerCase().split(/\s+/));
+  for (const word of 'the a an what where when how like of for city town district state tell me please'.split(/\s+/)) stopWords.add(word);
   const tokens = question.toLowerCase().replace(/[?.,!।;:]/g, ' ').split(/\s+/).filter(Boolean);
   const cleanup = tokens.filter(token => !stopWords.has(token)).join(' ').trim();
   let place = req.body?.place;
   if (cleanup.length >= 2) {
     try {
-      let found = await geocode(cleanup, /[\u0900-\u097f]/.test(cleanup) ? 'hi' : 'en');
-      // If a Hindi spelling has no indexed match, try Open-Meteo's English ranking.
-      if (!found.length && /[\u0900-\u097f]/.test(cleanup)) found = await geocode(cleanup, 'en');
-      if (!found.length) return res.json({ answer: `${cleanup} ka sahi location nahi mila. Kripya spelling ya district ka naam check karein.` });
+      let found = await geocode(cleanup, language);
+      const normalizedPlace = normalizePlaceQuery(cleanup, language);
+      if (!found.length && normalizedPlace !== cleanup) found = await geocode(normalizedPlace, language);
+      if (!found.length) found = await geocode(normalizedPlace, 'en');
+      if (!found.length) return res.json({ answer: copy.notFound(cleanup) });
       place = found[0];
-    } catch { return res.status(502).json({ error: 'Location search is temporarily unavailable.' }); }
+    } catch { return res.status(502).json({ error: copy.locationError }); }
   }
-  if (!place || !validCoordinates(Number(place.latitude), Number(place.longitude))) return res.status(400).json({ error: 'Pehle city select karein ya sawaal mein city ka naam likhein.' });
-  const isDayAfterTomorrow = /\bparso\b|\bday after tomorrow\b|परसों/i.test(question);
-  const isTomorrow = /\bkal\b|\btomorrow\b|कल/i.test(question);
+  if (!place || !validCoordinates(Number(place.latitude), Number(place.longitude))) return res.status(400).json({ error: copy.badPlace });
+  const dayAfterTokens = {
+    en: ['day', 'after', 'tomorrow'], hi: ['parso', 'परसों'], bn: ['পরশু'],
+    ta: ['நாளை', 'மறுநாள்'], te: ['ఎల్లుండి'], mr: ['परवा']
+  }[language] || [];
+  const tomorrowTokens = {
+    en: ['tomorrow'], hi: ['kal', 'कल'], bn: ['আগামীকাল', 'কাল'],
+    ta: ['நாளை'], te: ['రేపు'], mr: ['उद्या']
+  }[language] || [];
+  const isDayAfterTomorrow = dayAfterTokens.length > 1
+    ? dayAfterTokens.every(token => tokens.includes(token))
+    : tokens.some(token => dayAfterTokens.includes(token));
+  const isTomorrow = tokens.some(token => tomorrowTokens.includes(token));
   const dayIndex = isDayAfterTomorrow ? 2 : isTomorrow ? 1 : 0;
   try {
     const timezone = String(req.body?.timezone || 'Asia/Kolkata').slice(0, 64);
     const data = await getWeatherForecast(Number(place.latitude), Number(place.longitude), 'C', timezone);
-    const name = place.name || 'is jagah';
-    const dayName = dayIndex === 0 ? 'Aaj' : dayIndex === 1 ? 'Kal' : 'Parso';
+    const name = place.name || '';
+    const dayName = copy.days[dayIndex];
     const rainChance = data.daily.precipitation_probability_max?.[dayIndex] ?? null;
     const rainfall = data.daily.precipitation_sum?.[dayIndex] ?? 0;
     const weather = data.daily.weather_code?.[dayIndex] ?? 0;
     const minValue = data.daily.temperature_2m_min?.[dayIndex];
     const maxValue = data.daily.temperature_2m_max?.[dayIndex];
-    if (minValue == null || maxValue == null) return res.status(502).json({ error: 'Is din ka forecast nahi mila. Aaj ya kal ke baare mein poochhein.' });
+    if (minValue == null || maxValue == null) return res.status(502).json({ error: copy.noForecast });
     const min = Math.round(minValue);
     const max = Math.round(maxValue);
     const thunder = data.hourly.thunderstorm_probability || [];
     const date = data.daily.time[dayIndex];
     const thunderForDay = Math.max(0, ...thunder.filter((_value, index) => data.hourly.time[index].startsWith(date)));
     let answer;
-    if (/baarish|barish|rain|बारिश|वर्षा|बरसात/i.test(question)) {
+    const conditions = copy.conditions;
+    const condition = [0, 1].includes(weather) ? conditions[0] : weather === 2 ? conditions[1] : weather === 3 ? conditions[2] : [45, 48].includes(weather) ? conditions[3] : [95, 96, 99].includes(weather) ? conditions[5] : [51, 53, 55, 61, 63, 65, 80, 81, 82].includes(weather) ? conditions[4] : conditions[6];
+    const rainQuestion = /baarish|barish|rain|बारिश|वर्षा|बरसात|বৃষ্টি|மழை|వర్షం|వాన|पाऊस/i.test(question);
+    const placeName = name || place.admin || place.country || '';
+    if (rainQuestion) {
       answer = rainChance == null
-        ? `${dayName} ${name} ke liye baarish ki probability provider ne nahi di. Forecast mein ${weatherDescription(weather)} ka signal hai.`
+        ? copy.noProbability(dayName, placeName, condition)
         : rainChance >= 50
-          ? `${dayName} ${name} mein baarish ki sambhavana ${rainChance}% hai; model lagbhag ${rainfall} mm rain dikha raha hai.`
-          : `${dayName} ${name} mein baarish ki sambhavana kam (${rainChance}%) hai; model lagbhag ${rainfall} mm rain dikha raha hai.`;
+          ? copy.rain(dayName, placeName, rainChance, rainfall)
+          : copy.lowRain(dayName, placeName, rainChance, rainfall);
     } else {
-      answer = `${dayName} ${name} ka forecast ${weatherDescription(weather)} hai. Temperature lagbhag ${min}°C se ${max}°C rahega.${rainChance == null ? ' Rain probability backup forecast mein nahi mili.' : ` Baarish ki sambhavana ${rainChance}% hai.`}`;
+      answer = copy.summary(dayName, placeName, condition, min, max, rainChance == null ? copy.unavailable : `${rainChance}%`);
     }
-    if (thunderForDay >= 40) answer += ` Garaj-bijli ka model signal ${thunderForDay}% tak hai.`;
+    if (thunderForDay >= 40) answer += copy.storm(thunderForDay);
     res.json({ answer, place, day: date, rainChance, rainfall, thunderstormProbability: thunderForDay, source: data.source || 'Open-Meteo forecast' });
-  } catch { res.status(502).json({ error: 'Abhi forecast nahi mil pa raha. Thodi der baad poochhein.' }); }
+  } catch { res.status(502).json({ error: copy.forecastError }); }
 });
-
-function weatherDescription(code) {
-  if ([0, 1].includes(code)) return 'saaf aasmaan';
-  if ([2, 3].includes(code)) return 'baadal';
-  if ([45, 48].includes(code)) return 'kohra';
-  if ([51, 53, 55, 61, 63, 65, 80, 81, 82].includes(code)) return 'baarish';
-  if ([95, 96, 99].includes(code)) return 'garaj-bijli';
-  return 'badalta mausam';
-}
 
 router.use('/places', requireAuth);
 router.get('/places', async (req, res) => {
@@ -264,11 +490,22 @@ router.delete('/places/:id', async (req, res) => {
 });
 
 router.get('/alerts/config', (_req, res) => res.json({ enabled: Boolean(process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY), publicKey: process.env.VAPID_PUBLIC_KEY || '' }));
+router.post('/alerts/dispatch', async (req, res) => {
+  const secret = process.env.ALERT_CRON_SECRET || '';
+  const token = String(req.get('authorization') || '').replace(/^Bearer\s+/i, '');
+  if (!secret || token.length !== secret.length || !timingSafeEqual(Buffer.from(token), Buffer.from(secret))) return res.status(401).json({ error: 'Unauthorized.' });
+  await dispatchAlerts();
+  res.json({ ok: true });
+});
 router.use('/alerts', requireAuth);
 router.get('/alerts/status', async (req, res) => {
   const endpoint = String(req.query.endpoint || '');
   const enabled = endpoint ? Boolean(await AlertSubscription.exists({ endpoint, owner: req.user._id, enabled: true })) : false;
   res.json({ enabled });
+});
+router.get('/alerts/history', async (req, res) => {
+  const subscriptions = await AlertSubscription.find({ owner: req.user._id }).select('placeName alertHistory').lean();
+  res.json(subscriptions.flatMap(item => (item.alertHistory || []).map(alert => ({ ...alert, placeName: item.placeName }))).sort((a, b) => new Date(b.sentAt) - new Date(a.sentAt)).slice(0, 10));
 });
 router.post('/alerts', async (req, res) => {
   const { subscription, place, rainThreshold = 75 } = req.body || {};

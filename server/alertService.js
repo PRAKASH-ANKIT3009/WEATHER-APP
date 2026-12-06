@@ -38,7 +38,7 @@ async function fetchHazard(subscription) {
   return null;
 }
 
-async function dispatchAlerts() {
+export async function dispatchAlerts() {
   if (!configured) return;
   const subscriptions = await AlertSubscription.find({ enabled: true });
   const forecastCache = new Map();
@@ -51,6 +51,7 @@ async function dispatchAlerts() {
       if (!hazard || hazard.key === item.lastAlertKey) continue;
       await webpush.sendNotification({ endpoint: item.endpoint, keys: item.keys }, JSON.stringify({ ...hazard, url: '/' }), { TTL: 600, urgency: 'high' });
       item.lastAlertKey = hazard.key;
+      item.alertHistory = [{ title: hazard.title, sentAt: new Date() }, ...(item.alertHistory || [])].slice(0, 10);
       await item.save();
     } catch (error) {
       if (error.statusCode === 404 || error.statusCode === 410) await item.deleteOne();
