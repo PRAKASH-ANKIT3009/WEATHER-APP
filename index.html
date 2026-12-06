@@ -8,8 +8,10 @@
 
   <link rel="icon" type="image/png" sizes="32x32" href="./assets/images/favicon-32x32.png">
 
-  <title>Frontend Mentor | Weather app</title>
+  <title>Mausam Dost | Weather app</title>
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
+  <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js" defer></script>
   <script src="/script.js" defer></script>
 
 </head>
@@ -28,9 +30,28 @@
         <option value="C">&deg;C</option>
         <option value="F">&deg;F</option>
       </select>
+      <div class="auth-controls">
+        <span id="authStatus" class="auth-status">Checking account…</span>
+        <button id="btnAuth" class="small-button" type="button">Sign in</button>
+        <button id="btnLogout" class="small-button" type="button" hidden>Sign out</button>
+      </div>
     </div>
 
   </header>
+
+  <dialog id="authDialog" class="auth-dialog" aria-labelledby="authTitle">
+    <form id="authForm" class="auth-form">
+      <button id="authClose" class="auth-close" type="button" aria-label="Close">×</button>
+      <p class="feature-kicker">MAUSAM DOST ACCOUNT</p>
+      <h2 id="authTitle">Sign in</h2>
+      <p class="auth-description">Your saved places and weather alerts stay with your account.</p>
+      <label>Email<input id="authEmail" name="email" type="email" autocomplete="email" maxlength="254" required></label>
+      <label>Password<input id="authPassword" name="password" type="password" autocomplete="current-password" minlength="8" maxlength="128" required></label>
+      <p id="authMessage" class="auth-message" role="status" aria-live="polite"></p>
+      <button id="authSubmit" class="feature-button" type="submit">Sign in</button>
+      <button id="authMode" class="auth-mode" type="button">New here? Create an account</button>
+    </form>
+  </dialog>
 
   <main id="main" class="main wrapper">
 
@@ -41,9 +62,17 @@
         <div class="hero__search">
           <input class="hero__textbox" type="text" name="search" id="txtSearch" placeholder="Search for a place...">
           <button id="btnSearch" class="hero__button" type="submit">Search</button>
+          <button id="btnLocate" class="hero__button hero__button--location" type="button" title="Use precise device location">⌖ My location</button>
         </div>
+        <div id="searchResults" class="search-results" hidden></div>
+        <p id="appMessage" class="app-message" role="status" aria-live="polite" hidden></p>
       </div>
 
+    </section>
+
+    <section class="saved-panel" aria-labelledby="savedTitle">
+      <div class="saved-panel__heading"><h2 id="savedTitle">Saved places</h2><span>Stored in MongoDB</span></div>
+      <div id="savedCities" class="saved-panel__list">Loading saved places…</div>
     </section>
 
     <div class="dashboard">
@@ -93,6 +122,11 @@
           <div id="dvForecastDay6" class="block daily__day"></div>
           <div id="dvForecastDay7" class="block daily__day"></div>
         </div>
+        <article class="activity-tip block">
+          <span class="activity-tip__icon">✳</span>
+          <div><p class="activity-tip__eyebrow">WEATHER AWARENESS</p><h3 id="activityTitle">Plan your day with the forecast</h3><p id="activityText">Search for a city to get an outdoor activity tip.</p></div>
+          <strong id="activityScore" class="activity-tip__score">--/100</strong>
+        </article>
       </section>
 
       <section class="hourly">
@@ -134,6 +168,58 @@
 
       </section>
     </div>
+
+    <section class="feature-grid" aria-label="Weather tools">
+      <article class="feature-card block">
+        <div class="feature-heading"><div><p class="feature-kicker">HEALTH & WEATHER INDEX</p><h2>Take care outside</h2></div><span>✳</span></div>
+        <div class="health-metrics">
+          <div><small>HEAT INDEX</small><strong id="heatIndex">--°</strong><span id="heatAdvice">Awaiting forecast</span></div>
+          <div><small>UV INDEX</small><strong id="uvIndex">--</strong><span id="uvAdvice">Awaiting forecast</span></div>
+          <div><small>HUMIDITY</small><strong id="healthHumidity">--%</strong><span>Relative humidity</span></div>
+        </div>
+        <p class="feature-footnote">Guidance is informational. Heat index assumes shade; direct sun can increase heat stress.</p>
+      </article>
+
+      <article class="feature-card block">
+        <div class="feature-heading"><div><p class="feature-kicker">SMART DAILY PLANNER</p><h2>Good windows today</h2></div><span>◷</span></div>
+        <div id="plannerWindows" class="planner-windows"><p>Choose a location to find comfortable hours.</p></div>
+      </article>
+
+      <article class="feature-card block">
+        <div class="feature-heading"><div><p class="feature-kicker">FARMER WEATHER ASSISTANT</p><h2>Plan field work</h2></div><span>⌁</span></div>
+        <div class="farm-controls"><label>Crop<select id="farmCrop"><option value="general">General crop</option><option value="rice">Rice / paddy</option><option value="wheat">Wheat</option><option value="maize">Maize</option><option value="vegetables">Vegetables</option></select></label><label>Task<select id="farmTask"><option value="irrigation">Irrigation</option><option value="spraying">Spraying</option><option value="harvesting">Harvesting</option></select></label></div>
+        <div id="farmAdvice" class="farm-advice">Choose a location to see a forecast-based suggestion.</div>
+        <p class="feature-footnote">General guidance only; check local advisories and crop conditions before acting.</p>
+      </article>
+
+      <article class="feature-card block">
+        <div class="feature-heading"><div><p class="feature-kicker">HINDI WEATHER ASSISTANT</p><h2>Poochho mausam</h2></div><span>अ</span></div>
+        <form id="assistantForm" class="assistant-form"><input id="assistantQuestion" placeholder="Kal Sitamarhi mein baarish hogi kya?" aria-label="Weather question"><button type="submit">Ask</button></form>
+        <p id="assistantAnswer" class="assistant-answer">Hindi mein aaj ya kal ka forecast poochhein.</p>
+      </article>
+
+      <article class="feature-card block">
+        <div class="feature-heading"><div><p class="feature-kicker">PERSONALIZED ALERTS</p><h2>Rain & storm alerts</h2></div><span>♧</span></div>
+        <p class="alert-place" id="alertPlace">Select a location first.</p>
+        <label class="alert-threshold">Rain alert from <select id="alertThreshold"><option value="60">60% chance</option><option value="75" selected>75% chance</option><option value="90">90% chance</option></select></label>
+        <button id="btnAlerts" class="feature-button" type="button" disabled>Enable alerts for this place</button>
+        <p id="alertStatus" class="feature-footnote">Forecast alerts need browser permission and VAPID setup.</p>
+      </article>
+
+      <article class="feature-card radar-card block">
+        <div class="feature-heading"><div><p class="feature-kicker">LIVE RAIN RADAR</p><h2>Recent rain around this location</h2></div><button id="btnRadarRefresh" class="small-button" type="button">Refresh</button></div>
+        <div id="radarMap" class="radar-map" role="img" aria-label="Recent weather radar map"></div>
+        <div class="radar-controls"><button id="btnRadarPlay" type="button">▶ Play</button><input id="radarFrame" type="range" min="0" max="0" value="0" aria-label="Radar time"><span id="radarTime">Loading radar…</span></div>
+        <p class="feature-footnote">Radar shows recent observations only; the forecast panels show expected rain. <a href="https://www.rainviewer.com/" target="_blank" rel="noreferrer">Radar by RainViewer</a> · Map © OpenStreetMap.</p>
+      </article>
+
+      <article class="feature-card history-card block">
+        <div class="feature-heading"><div><p class="feature-kicker">HISTORICAL ANALYTICS</p><h2>Weather patterns</h2></div><select id="historyRange" aria-label="History period"><option value="7">7 days</option><option value="30" selected>30 days</option><option value="season">This season</option></select></div>
+        <div id="historySummary" class="history-summary">Choose a location to compare temperature and rainfall.</div>
+        <canvas id="historyChart" height="210" aria-label="Temperature and rainfall history chart"></canvas>
+        <p id="historySource" class="feature-footnote">Model-based reanalysis can be delayed by several days.</p>
+      </article>
+    </section>
 
 
   </main>

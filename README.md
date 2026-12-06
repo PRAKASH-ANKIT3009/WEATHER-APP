@@ -1,0 +1,68 @@
+# Mausam Saathi — HTML/CSS/JavaScript + Node.js + MongoDB
+
+The original dashboard stays in vanilla HTML/CSS/JavaScript. Express and Mongoose provide the API and MongoDB storage.
+
+## Requirements
+
+- Node.js 20 or later
+- MongoDB running locally, or a MongoDB Atlas connection URI
+- Internet access for Open-Meteo city search and forecast data
+
+## Configure MongoDB
+
+From Git Bash in this project folder:
+
+```bash
+cp .env.example .env
+notepad .env
+```
+
+The example URI works if local MongoDB is installed and running:
+
+```env
+MONGODB_URI=mongodb://127.0.0.1:27017/mausam_dost
+```
+
+If using MongoDB Atlas, replace it with your cluster connection URI. Add your current IP in the Atlas network access settings and use the database name `mausam_dost`. Keep `.env` private; it is ignored by Git.
+
+## Enable background alerts
+
+Web Push needs VAPID keys and a secure origin (HTTPS, or `localhost` for development). Generate a key pair:
+
+```bash
+npm run generate:vapid
+```
+
+Copy the printed `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` into `.env`, set `VAPID_SUBJECT` to a contact email, then restart `npm run dev`. In the app, select a place and allow browser notifications. The Node server checks the forecast every 10 minutes and sends rain, storm, strong-wind, and heat alerts to that browser subscription.
+
+## Run
+
+```bash
+npm install
+npm run dev
+```
+
+Open <http://localhost:3000>. The same URL is used for the page and the Node API; do not open `index.html` directly.
+
+## Features
+
+- City search and forecast requests go through the Node/Express backend
+- Current conditions, seven-day outlook and selectable hourly forecast
+- Celsius/Fahrenheit units
+- Email/password accounts with scrypt-hashed passwords and HttpOnly database-backed sessions
+- Saved cities and push alert subscriptions are scoped to the signed-in account
+- Weather-aware outdoor activity score and suggestion
+- District/town search and precise device location
+- Recent radar map and rainfall forecast outlook
+- Farmer task suggestions for irrigation, spraying, and harvesting
+- Heat index, UV guidance, and hourly activity windows
+- Simple Hindi forecast questions
+- Browser push alerts with user-selected rain threshold
+- Historical 7-day, 30-day, and India-season comparisons
+
+## Data and product limits
+
+- Weather forecasts, geocoding and historical model data use [Open-Meteo](https://open-meteo.com/). Its free API is for non-commercial use; commercial use needs a commercial licence. Historical ERA5 data is delayed by several days and is a model reanalysis, not a local station measurement.
+- The radar view uses [RainViewer](https://www.rainviewer.com/). Its current public endpoint provides past radar frames, not future radar nowcasts. The free API is for personal/educational and small community use, with required attribution; commercial use or guaranteed uptime needs an agreement with the provider.
+- Forecast notifications are model-based estimates, not official IMD warnings. The farm helper is general guidance and does not account for crop variety, field sensors, soil tests, or local agricultural advisories.
+- The first account created claims saved places and alert subscriptions that existed before account support was added.

@@ -26,6 +26,8 @@ npm-debug.log*
 /dist
 /.next
 /out
+/data/*.db
+/data/*.db-*
 
 # IDEs and editors
 /.idea

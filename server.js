@@ -1,0 +1,50 @@
+import 'dotenv/config';
+import express from 'express';
+import mongoose from 'mongoose';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import apiRoutes from './server/routes.js';
+import { configurePush, startAlertMonitor } from './server/alertService.js';
+import SavedPlace from './server/models/SavedPlace.js';
+import User from './server/models/User.js';
+import AuthSession from './server/models/AuthSession.js';
+import AlertSubscription from './server/models/AlertSubscription.js';
+
+const app = express();
+const root = path.dirname(fileURLToPath(import.meta.url));
+const port = Number(process.env.PORT) || 3000;
+
+app.disable('x-powered-by');
+app.use(express.json({ limit: '16kb' }));
+app.use('/api', apiRoutes);
+app.use('/api', (_req, res) => res.status(404).json({ error: 'API route not found.' }));
+app.use((error, _req, res, _next) => {
+  console.error(error);
+  res.status(500).json({ error: 'Something went wrong. Please try again.' });
+});
+
+app.get('/', (_req, res) => res.sendFile(path.join(root, 'index.html')));
+app.get('/style.css', (_req, res) => res.sendFile(path.join(root, 'style.css')));
+app.get('/script.js', (_req, res) => res.sendFile(path.join(root, 'script.js')));
+app.get('/sw.js', (_req, res) => res.sendFile(path.join(root, 'sw.js')));
+app.use('/assets', express.static(path.join(root, 'assets')));
+
+async function start() {
+  if (!process.env.MONGODB_URI) throw new Error('MONGODB_URI is missing. Copy .env.example to .env and set your MongoDB connection string.');
+  await mongoose.connect(process.env.MONGODB_URI, { serverSelectionTimeoutMS: 10000 });
+  console.log('Connected to MongoDB');
+  // Replace the old global place index with a per-account unique index.
+  await SavedPlace.createCollection().catch(error => { if (error.code !== 48) throw error; });
+  const indexes = await SavedPlace.collection.indexes();
+  if (indexes.some(index => index.name === 'latitude_1_longitude_1')) await SavedPlace.collection.dropIndex('latitude_1_longitude_1');
+  await SavedPlace.collection.createIndex({ owner: 1, latitude: 1, longitude: 1 }, { unique: true, name: 'owner_place_unique' });
+  await Promise.all([User.init(), AuthSession.init(), AlertSubscription.init()]);
+  configurePush();
+  startAlertMonitor();
+  app.listen(port, () => console.log(`Mausam Dost running at http://localhost:${port}`));
+}
+
+start().catch(error => {
+  console.error(`Startup failed: ${error.message}`);
+  process.exitCode = 1;
+});
