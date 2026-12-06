@@ -10,9 +10,22 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const INDIA_ZONE = 'Asia/Kolkata';
 
 async function fetchJson(url) {
-  const response = await fetch(url, { headers: { 'User-Agent': 'MausamSaathi/3.0' } });
-  if (!response.ok) throw new Error(`Weather provider returned ${response.status}`);
+  let response;
+  try {
+    response = await fetch(url, { headers: { 'User-Agent': 'MausamSaathi/3.0' }, signal: AbortSignal.timeout(15000) });
+  } catch (error) {
+    const cause = error?.cause?.code ? ` (${error.cause.code})` : '';
+    throw new Error(`Weather provider request failed: ${error?.message || 'network error'}${cause}`);
+  }
+  if (!response.ok) {
+    const detail = (await response.text()).slice(0, 300).replace(/\s+/g, ' ');
+    throw new Error(`Weather provider returned ${response.status}${detail ? `: ${detail}` : ''}`);
+  }
   return response.json();
+}
+
+function logProviderFailure(route, error) {
+  console.error(`[provider:${route}] ${error?.message || 'Unknown provider error'}`);
 }
 
 function validCoordinates(latitude, longitude) {
@@ -68,7 +81,7 @@ router.get('/search', async (req, res) => {
   const query = String(req.query.q || '').trim();
   if (query.length < 2) return res.status(400).json({ error: 'कम से कम 2 अक्षर लिखें। / Enter at least 2 letters.' });
   try { res.json(await geocode(query)); }
-  catch { res.status(502).json({ error: 'Place search is temporarily unavailable.' }); }
+  catch (error) { logProviderFailure('search', error); res.status(502).json({ error: 'Place search is temporarily unavailable.' }); }
 });
 
 router.post('/auth/register', async (req, res) => {
@@ -110,7 +123,7 @@ router.get('/weather', async (req, res) => {
   try {
     res.set('Cache-Control', 'public, max-age=300');
     res.json(await fetchJson(forecastUrl(latitude, longitude, req.query.units === 'F' ? 'F' : 'C')));
-  } catch { res.status(502).json({ error: 'Weather data is temporarily unavailable.' }); }
+  } catch (error) { logProviderFailure('weather', error); res.status(502).json({ error: 'Weather data is temporarily unavailable.' }); }
 });
 
 router.get('/radar', async (_req, res) => {
