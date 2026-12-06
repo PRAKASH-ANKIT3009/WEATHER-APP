@@ -4,6 +4,10 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#070526">
+  <meta name="description" content="Mausam Saathi gives you hyperlocal weather forecasts, rain outlooks and practical daily planning.">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/assets/images/pwa-icon-192.png">
   <!-- displays site properly based on user's device -->
 
   <link rel="icon" type="image/png" sizes="32x32" href="./assets/images/favicon-32x32.png">
@@ -30,6 +34,7 @@
         <option value="C">&deg;C</option>
         <option value="F">&deg;F</option>
       </select>
+      <button id="btnInstall" class="small-button" type="button" hidden>Install app</button>
       <div class="auth-controls">
         <span id="authStatus" class="auth-status">Checking account…</span>
         <button id="btnAuth" class="small-button" type="button">Sign in</button>

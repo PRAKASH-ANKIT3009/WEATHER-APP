@@ -28,6 +28,7 @@ app.get('/', (_req, res) => res.sendFile(path.join(root, 'index.html')));
 app.get('/style.css', (_req, res) => res.sendFile(path.join(root, 'style.css')));
 app.get('/script.js', (_req, res) => res.sendFile(path.join(root, 'script.js')));
 app.get('/sw.js', (_req, res) => res.sendFile(path.join(root, 'sw.js')));
+app.get('/manifest.webmanifest', (_req, res) => res.sendFile(path.join(root, 'manifest.webmanifest')));
 app.use('/assets', express.static(path.join(root, 'assets')));
 
 async function start() {

@@ -21,6 +21,32 @@ let historyData = null;
 let currentUser = null;
 let authMode = 'login';
 let alertSaved = false;
+let deferredInstallPrompt = null;
+
+window.addEventListener('beforeinstallprompt', event => {
+  event.preventDefault();
+  deferredInstallPrompt = event;
+  $('#btnInstall').hidden = false;
+});
+
+$('#btnInstall').addEventListener('click', async () => {
+  if (!deferredInstallPrompt) return;
+  deferredInstallPrompt.prompt();
+  await deferredInstallPrompt.userChoice;
+  deferredInstallPrompt = null;
+  $('#btnInstall').hidden = true;
+});
+
+window.addEventListener('appinstalled', () => {
+  deferredInstallPrompt = null;
+  $('#btnInstall').hidden = true;
+});
+
+async function registerAppWorker() {
+  if (!('serviceWorker' in navigator)) return;
+  try { pushRegistration = await navigator.serviceWorker.register('/sw.js'); }
+  catch (error) { console.warn('PWA offline support could not start:', error); }
+}
 
 async function api(url, options) {
   const response = await fetch(url, options);
@@ -436,7 +462,7 @@ async function setupPush() {
     const config = await api('/api/alerts/config');
     if (!config.enabled) { status.textContent = 'To activate push: run npm run generate:vapid, add both keys to .env, then restart the server.'; return; }
     if (!('serviceWorker' in navigator) || !('PushManager' in window)) { status.textContent = 'This browser does not support background push notifications.'; return; }
-    pushRegistration = await navigator.serviceWorker.register('/sw.js');
+    pushRegistration ||= await navigator.serviceWorker.register('/sw.js');
     const browserSubscription = await pushRegistration.pushManager.getSubscription();
     alertSaved = false;
     pushSubscription = null;
@@ -565,6 +591,7 @@ $('#btnLogout').addEventListener('click', logout);
 window.addEventListener('resize', drawHistoryChart);
 
 (async function startApp() {
+  await registerAppWorker();
   await loadAccount();
   setupPush();
   loadRadar();
