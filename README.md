@@ -56,7 +56,7 @@ Open <http://localhost:3000>. The same URL is used for the page and the Node API
 - Recent radar map and rainfall forecast outlook
 - Farmer task suggestions for irrigation, spraying, and harvesting
 - Heat index, UV guidance, and hourly activity windows
-- Simple Hindi forecast questions
+- Hindi and English forecast questions, including Devanagari place names (rule-based intent and date parsing; no LLM/API key needed)
 - Browser push alerts with user-selected rain threshold
 - Historical 7-day, 30-day, and India-season comparisons
 
@@ -65,4 +65,5 @@ Open <http://localhost:3000>. The same URL is used for the page and the Node API
 - Weather forecasts, geocoding and historical model data use [Open-Meteo](https://open-meteo.com/). Its free API is for non-commercial use; commercial use needs a commercial licence. Historical ERA5 data is delayed by several days and is a model reanalysis, not a local station measurement.
 - The radar view uses [RainViewer](https://www.rainviewer.com/). Its current public endpoint provides past radar frames, not future radar nowcasts. The free API is for personal/educational and small community use, with required attribution; commercial use or guaranteed uptime needs an agreement with the provider.
 - Forecast notifications are model-based estimates, not official IMD warnings. The farm helper is general guidance and does not account for crop variety, field sensors, soil tests, or local agricultural advisories.
+- The farmer helper uses transparent forecast thresholds; for spraying, it flags rain probability above 60% or wind above 15 km/h in the next 24 hours. Use the pesticide label and local advisories.
 - The first account created claims saved places and alert subscriptions that existed before account support was added.

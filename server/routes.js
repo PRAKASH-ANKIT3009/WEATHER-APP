@@ -54,9 +54,9 @@ function seasonStart(today) {
   return `${year}-10-01`;
 }
 
-async function geocode(query) {
+async function geocode(query, language = 'en') {
   const url = new URL('https://geocoding-api.open-meteo.com/v1/search');
-  url.search = new URLSearchParams({ name: query, count: '8', language: 'en', format: 'json' });
+  url.search = new URLSearchParams({ name: query, count: '8', language, format: 'json' });
   const result = await fetchJson(url);
   return (result.results || []).map(place => ({
     name: place.name, country: place.country || '', admin: place.admin2 || place.admin1 || '',
@@ -173,20 +173,27 @@ router.get('/history', async (req, res) => {
 router.post('/assistant', async (req, res) => {
   const question = String(req.body?.question || '').trim();
   if (!question) return res.status(400).json({ error: 'Apna sawaal likhein.' });
-  const cleanup = question.toLowerCase()
-    .replace(/\b(kal|aaj|parso|mein|me|par|ka|ki|ke|baarish|barish|rain|hogi|hoga|hogii|kya|weather|mausam|batao|bataiye|forecast|temperature|kitna|kitni|hai|hain|will|it|tomorrow|today|in|at|thand|thandi|garmi|garam|aandhi|toofan|hawa|kaisa|kaisi|rahega|rahegi|rahe|zyada|zyaada|kam)\b/g, ' ')
-    .replace(/[?.,!]/g, ' ').trim();
+  // Strip common Hindi/English weather and grammar terms, leaving a city name
+  // intact in either Latin or Devanagari (e.g. Sitamarhi / सीतामढ़ी).
+  const stopWords = new Set((
+    'kal aaj parso tomorrow today day after mein me par ka ki ke ko se kya hogi hoga hoge hai hain ho weather mausam forecast temperature temp baarish barish rain rainfall pani batao bataiye bata dena kitna kitni kaisa kaisi rahega rahegi rahe chance thand thandi garmi garam aandhi toofan hawa tez zyada zyaada kam will it be is there in at please tell me ' +
+    'कल आज परसों में मे पर का की के को से क्या होगी होगा होंगे है हैं मौसम पूर्वानुमान तापमान बारिश वर्षा बरसात पानी बताओ बताइए बताना कितना कितनी कैसा कैसी रहेगा रहेगी रहेंगे संभावना अगले दिन तेज हवा आंधी तूफान ठंड ठंडी गर्मी गर्म गरम ज्यादा अधिक कम पड़ेगी पड़ेगा मिलेगी मिलेगा'
+  ).toLowerCase().split(/\s+/));
+  const tokens = question.toLowerCase().replace(/[?.,!।;:]/g, ' ').split(/\s+/).filter(Boolean);
+  const cleanup = tokens.filter(token => !stopWords.has(token)).join(' ').trim();
   let place = req.body?.place;
   if (cleanup.length >= 2) {
     try {
-      const found = await geocode(cleanup);
+      let found = await geocode(cleanup, /[\u0900-\u097f]/.test(cleanup) ? 'hi' : 'en');
+      // If a Hindi spelling has no indexed match, try Open-Meteo's English ranking.
+      if (!found.length && /[\u0900-\u097f]/.test(cleanup)) found = await geocode(cleanup, 'en');
       if (!found.length) return res.json({ answer: `${cleanup} ka sahi location nahi mila. Kripya spelling ya district ka naam check karein.` });
       place = found[0];
     } catch { return res.status(502).json({ error: 'Location search is temporarily unavailable.' }); }
   }
   if (!place || !validCoordinates(Number(place.latitude), Number(place.longitude))) return res.status(400).json({ error: 'Pehle city select karein ya sawaal mein city ka naam likhein.' });
-  const isDayAfterTomorrow = /\b(parso|day after tomorrow)\b/i.test(question);
-  const isTomorrow = /\b(kal|tomorrow)\b/i.test(question);
+  const isDayAfterTomorrow = /\bparso\b|\bday after tomorrow\b|परसों/i.test(question);
+  const isTomorrow = /\bkal\b|\btomorrow\b|कल/i.test(question);
   const dayIndex = isDayAfterTomorrow ? 2 : isTomorrow ? 1 : 0;
   try {
     const timezone = String(req.body?.timezone || 'Asia/Kolkata').slice(0, 64);
@@ -196,15 +203,18 @@ router.post('/assistant', async (req, res) => {
     const rainChance = data.daily.precipitation_probability_max?.[dayIndex] ?? null;
     const rainfall = data.daily.precipitation_sum?.[dayIndex] ?? 0;
     const weather = data.daily.weather_code?.[dayIndex] ?? 0;
-    const min = Math.round(data.daily.temperature_2m_min[dayIndex]);
-    const max = Math.round(data.daily.temperature_2m_max[dayIndex]);
+    const minValue = data.daily.temperature_2m_min?.[dayIndex];
+    const maxValue = data.daily.temperature_2m_max?.[dayIndex];
+    if (minValue == null || maxValue == null) return res.status(502).json({ error: 'Is din ka forecast nahi mila. Aaj ya kal ke baare mein poochhein.' });
+    const min = Math.round(minValue);
+    const max = Math.round(maxValue);
     const thunder = data.hourly.thunderstorm_probability || [];
     const date = data.daily.time[dayIndex];
     const thunderForDay = Math.max(0, ...thunder.filter((_value, index) => data.hourly.time[index].startsWith(date)));
     let answer;
-    if (/baarish|barish|rain/i.test(question)) {
+    if (/baarish|barish|rain|बारिश|वर्षा|बरसात/i.test(question)) {
       answer = rainChance == null
-        ? `${dayName} ${name} ke liye baarish ki percentage backup forecast mein nahi mili; model lagbhag ${rainfall} mm rain dikha raha hai.`
+        ? `${dayName} ${name} ke liye baarish ki probability provider ne nahi di. Forecast mein ${weatherDescription(weather)} ka signal hai.`
         : rainChance >= 50
           ? `${dayName} ${name} mein baarish ki sambhavana ${rainChance}% hai; model lagbhag ${rainfall} mm rain dikha raha hai.`
           : `${dayName} ${name} mein baarish ki sambhavana kam (${rainChance}%) hai; model lagbhag ${rainfall} mm rain dikha raha hai.`;

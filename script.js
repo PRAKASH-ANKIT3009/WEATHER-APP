@@ -293,18 +293,30 @@ function renderFarmerAdvice() {
   const et0 = next.reduce((sum, item) => sum + (hourly.et0_fao_evapotranspiration[item.index] || 0) * et0Factor, 0);
   const et0Available = next.some(item => Number.isFinite(hourly.et0_fao_evapotranspiration[item.index]));
   const wind = Math.max(0, ...next.map(item => (hourly.wind_speed_10m[item.index] || 0) * windFactor));
+  const next24 = next.slice(0, 24);
+  const rainChance24Values = next24.map(item => hourly.precipitation_probability[item.index]).filter(Number.isFinite);
+  const rainChance24 = rainChance24Values.length ? Math.max(...rainChance24Values) : null;
+  const wind24 = Math.max(0, ...next24.map(item => (hourly.wind_speed_10m[item.index] || 0) * windFactor));
   let advice;
   if (task === 'irrigation') {
     advice = rainAmount >= 5 || rainChance >= 65
-      ? `Rain is possible (${rainChance}%, model total about ${rainAmount.toFixed(1)} mm). Consider checking the field before irrigating ${crop === 'general' ? 'the crop' : crop}.`
+      ? `Rain is possible (${rainChance == null ? 'probability unavailable' : `${rainChance}%`}, model total about ${rainAmount.toFixed(1)} mm). Consider checking the field before irrigating ${crop === 'general' ? 'the crop' : crop}.`
       : rainChance == null || !et0Available ? `Rain probability or ET₀ is unavailable in this backup forecast. Check soil moisture and local advisories before irrigating ${crop === 'general' ? 'the crop' : crop}.` : `Forecast rain is low (${rainChance}%). Model ET₀ is about ${et0.toFixed(1)} mm over the next 36 hours; check soil moisture before planning irrigation.`;
   } else if (task === 'spraying') {
-    advice = rainChance == null ? 'Rain probability is unavailable in this backup forecast. Check local conditions and the product label before spraying.' : rainChance >= 30 || wind >= 15
-      ? `Rain chance is ${rainChance}% and wind may reach ${Math.round(wind)} km/h. Conditions may wash off or drift spray; consider postponing and check the product label.`
-      : `The next 36-hour rain and wind outlook looks calmer. Spray only if the crop and product label allow it.`;
+    const rainRisk = rainChance24 != null && rainChance24 > 60;
+    const windRisk = wind24 > 15;
+    advice = rainChance24 == null
+      ? `Rain probability is unavailable. Wind may reach ${Math.round(wind24)} km/h; check local conditions and the product label before spraying.`
+      : rainRisk && windRisk
+        ? `Avoid spraying for now: next-24-hour rain chance is ${rainChance24}% and wind may reach ${Math.round(wind24)} km/h. Rain may wash spray off and wind may cause drift; recheck later and follow the product label.`
+        : rainRisk
+          ? `Consider postponing spraying: next-24-hour rain chance is ${rainChance24}%, which may wash spray off. Wind is about ${Math.round(wind24)} km/h; recheck the forecast and product label.`
+          : windRisk
+            ? `Consider postponing spraying: wind may reach ${Math.round(wind24)} km/h in the next 24 hours and can cause spray drift. Rain chance is ${rainChance24}%; follow the product label.`
+            : `Next-24-hour rain chance (${rainChance24}%) and wind (${Math.round(wind24)} km/h) are below the app's spray-risk thresholds. Check crop conditions and the product label before spraying.`;
   } else {
     advice = rainChance == null ? 'Rain probability is unavailable in this backup forecast. Check local conditions and crop readiness before harvesting.' : rainAmount >= 2 || rainChance >= 40
-      ? `Rain is possible (${rainChance}%, about ${rainAmount.toFixed(1)} mm). Consider delaying harvest or drying until a drier window.`
+      ? `Rain is possible (${rainChance == null ? 'probability unavailable' : `${rainChance}%`}, about ${rainAmount.toFixed(1)} mm). Consider delaying harvest or drying until a drier window.`
       : `The next 36-hour outlook is comparatively dry. Check crop maturity and local field conditions before harvesting.`;
   }
   $('#farmAdvice').textContent = advice;
