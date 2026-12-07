@@ -1007,6 +1007,14 @@ function setAuthMode(mode) {
   $('#authSubmit').textContent = registering ? 'Create account' : 'Sign in';
   $('#authMode').textContent = registering ? 'Already have an account? Sign in' : 'New here? Create an account';
   $('#authPassword').autocomplete = registering ? 'new-password' : 'current-password';
+  $('#authDescription').textContent = registering
+    ? 'Create a secure account to keep your saved places and weather alerts with you.'
+    : 'Sign in to sync saved places and weather alerts securely across your devices.';
+  $('#authPassword').placeholder = registering ? 'Use at least 8 characters' : 'Enter your password';
+  $('#authPassword').type = 'password';
+  $('#btnPasswordVisibility').textContent = 'Show';
+  $('#btnPasswordVisibility').setAttribute('aria-label', 'Show password');
+  $('#btnPasswordVisibility').setAttribute('aria-pressed', 'false');
   $('#authMessage').textContent = registering ? 'Use at least 8 characters for your password.' : '';
 }
 
@@ -1289,6 +1297,15 @@ $('#btnRadarPlay').addEventListener('click', toggleRadarPlay);
 $('#btnAuth').addEventListener('click', () => { setAuthMode('login'); $('#authDialog').showModal(); $('#authEmail').focus(); });
 $('#authClose').addEventListener('click', () => $('#authDialog').close());
 $('#authMode').addEventListener('click', () => setAuthMode(authMode === 'login' ? 'register' : 'login'));
+$('#btnPasswordVisibility').addEventListener('click', () => {
+  const input = $('#authPassword');
+  const showing = input.type === 'text';
+  input.type = showing ? 'password' : 'text';
+  $('#btnPasswordVisibility').textContent = showing ? 'Show' : 'Hide';
+  $('#btnPasswordVisibility').setAttribute('aria-label', showing ? 'Show password' : 'Hide password');
+  $('#btnPasswordVisibility').setAttribute('aria-pressed', String(!showing));
+  input.focus();
+});
 $('#authForm').addEventListener('submit', submitAuth);
 $('#btnAccount').addEventListener('click', openAccountDialog);
 $('#accountClose').addEventListener('click', () => $('#accountDialog').close());

@@ -14,6 +14,13 @@
 
   <title>Mausam Dost | Weather app</title>
   <link rel="stylesheet" href="/style.css">
+  <script>
+    // The app needs its Node API. Opening index.html or VS Code Live Server
+    // directly would otherwise load the UI without weather/account services.
+    if (location.protocol === 'file:' || (['localhost', '127.0.0.1'].includes(location.hostname) && location.port && location.port !== '3000')) {
+      location.replace('http://localhost:3000');
+    }
+  </script>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
   <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js" defer></script>
   <script src="/script.js" defer></script>
@@ -50,14 +57,17 @@
   <dialog id="authDialog" class="auth-dialog" aria-labelledby="authTitle">
     <form id="authForm" class="auth-form">
       <button id="authClose" class="auth-close" type="button" aria-label="Close">×</button>
-      <p class="feature-kicker">MAUSAM DOST ACCOUNT</p>
+      <div class="auth-brand" aria-hidden="true">☀</div>
+      <p class="feature-kicker auth-kicker">MAUSAM DOST ACCOUNT</p>
       <h2 id="authTitle">Sign in</h2>
-      <p class="auth-description">Your saved places and weather alerts stay with your account.</p>
-      <label>Email<input id="authEmail" name="email" type="email" autocomplete="email" maxlength="254" required></label>
-      <label>Password<input id="authPassword" name="password" type="password" autocomplete="current-password" minlength="8" maxlength="128" required></label>
+      <p id="authDescription" class="auth-description">Sign in to sync saved places and weather alerts securely across your devices.</p>
+      <ul class="auth-benefits" aria-label="Account benefits"><li>☁ Saved places synced securely</li><li>◉ Personal weather-watch alerts</li></ul>
+      <label class="auth-field">Email address<input id="authEmail" name="email" type="email" autocomplete="email" inputmode="email" maxlength="254" placeholder="you@example.com" required></label>
+      <label class="auth-field">Password<span class="password-field"><input id="authPassword" name="password" type="password" autocomplete="current-password" minlength="8" maxlength="128" placeholder="Enter your password" required><button id="btnPasswordVisibility" class="password-visibility" type="button" aria-label="Show password" aria-pressed="false">Show</button></span></label>
       <p id="authMessage" class="auth-message" role="status" aria-live="polite"></p>
       <button id="authSubmit" class="feature-button" type="submit">Sign in</button>
       <button id="authMode" class="auth-mode" type="button">New here? Create an account</button>
+      <p class="auth-support">Using a new Google/Gmail address? Sign in with your existing app account first, then update it from <strong>Account</strong>.</p>
     </form>
   </dialog>
 

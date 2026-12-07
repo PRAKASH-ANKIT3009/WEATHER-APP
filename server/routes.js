@@ -10,6 +10,8 @@ import { dispatchAlerts } from './alertService.js';
 
 const router = Router();
 const airQualityCache = new Map();
+const AIR_QUALITY_FRESH_MS = 30 * 60_000;
+const AIR_QUALITY_STALE_MS = 24 * 60 * 60_000;
 const mandiPriceCache = new Map();
 const DAY_MS = 24 * 60 * 60 * 1000;
 const INDIA_ZONE = 'Asia/Kolkata';
@@ -125,6 +127,18 @@ async function fetchJson(url) {
     throw new Error(`Weather provider returned ${response.status}${detail ? `: ${detail}` : ''}`);
   }
   return response.json();
+}
+
+async function fetchAirQuality(url) {
+  let lastError;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try { return await fetchJson(url); }
+    catch (error) {
+      lastError = error;
+      if (attempt === 0) await new Promise(resolve => setTimeout(resolve, 500));
+    }
+  }
+  throw lastError;
 }
 
 function logProviderFailure(route, error) {
@@ -248,16 +262,22 @@ router.get('/air-quality', async (req, res) => {
   if (!validCoordinates(latitude, longitude)) return res.status(400).json({ error: 'Valid coordinates are required.' });
   const key = `${latitude.toFixed(2)},${longitude.toFixed(2)}`;
   const cached = airQualityCache.get(key);
-  if (cached && Date.now() - cached.at < 30 * 60_000) return res.json(cached.value);
+  if (cached && Date.now() - cached.at < AIR_QUALITY_FRESH_MS) return res.json(cached.value);
   const url = new URL('https://air-quality-api.open-meteo.com/v1/air-quality');
   url.search = new URLSearchParams({ latitude: String(latitude), longitude: String(longitude), current: 'us_aqi,pm2_5,pm10', timezone: 'auto' });
   try {
-    const data = await fetchJson(url);
-    const value = { usAqi: data.current?.us_aqi ?? null, pm25: data.current?.pm2_5 ?? null, pm10: data.current?.pm10 ?? null, time: data.current?.time ?? null };
+    const data = await fetchAirQuality(url);
+    const value = { usAqi: data.current?.us_aqi ?? null, pm25: data.current?.pm2_5 ?? null, pm10: data.current?.pm10 ?? null, time: data.current?.time ?? null, stale: false };
     airQualityCache.set(key, { at: Date.now(), value });
     if (airQualityCache.size > 300) airQualityCache.delete(airQualityCache.keys().next().value);
     res.set('Cache-Control', 'public, max-age=1800').json(value);
-  } catch (error) { logProviderFailure('air-quality', error); res.status(502).json({ error: 'Air quality data is temporarily unavailable.' }); }
+  } catch (error) {
+    logProviderFailure('air-quality', error);
+    if (cached && Date.now() - cached.at < AIR_QUALITY_STALE_MS) {
+      return res.set('Cache-Control', 'public, max-age=300').json({ ...cached.value, stale: true });
+    }
+    res.status(502).json({ error: 'Air quality data is temporarily unavailable. Please retry in a few minutes.' });
+  }
 });
 
 router.get('/agriculture/market-price', async (req, res) => {
