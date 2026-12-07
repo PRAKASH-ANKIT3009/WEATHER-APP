@@ -40,6 +40,7 @@
       <div class="auth-controls">
         <span id="authStatus" class="auth-status">Checking account…</span>
         <button id="btnAuth" class="small-button" type="button">Sign in</button>
+        <button id="btnAccount" class="small-button account-button" type="button" hidden>Account</button>
         <button id="btnLogout" class="small-button" type="button" hidden>Sign out</button>
       </div>
     </div>
@@ -57,6 +58,21 @@
       <p id="authMessage" class="auth-message" role="status" aria-live="polite"></p>
       <button id="authSubmit" class="feature-button" type="submit">Sign in</button>
       <button id="authMode" class="auth-mode" type="button">New here? Create an account</button>
+    </form>
+  </dialog>
+
+  <dialog id="accountDialog" class="auth-dialog account-dialog" aria-labelledby="accountTitle">
+    <form id="accountForm" class="auth-form">
+      <button id="accountClose" class="auth-close" type="button" aria-label="Close account settings">×</button>
+      <p class="feature-kicker">ACCOUNT SETTINGS</p>
+      <h2 id="accountTitle">Keep your account up to date</h2>
+      <p class="auth-description">Your saved places and weather alerts stay connected when you update the email for this account.</p>
+      <p class="account-current">Signed in as <strong id="accountCurrentEmail"></strong></p>
+      <label>New email address<input id="accountEmail" name="email" type="email" autocomplete="email" maxlength="254" required></label>
+      <label>Current password<input id="accountPassword" name="current-password" type="password" autocomplete="current-password" minlength="8" maxlength="128" required></label>
+      <p class="account-help">This app uses its own email and password account. Changing your Google email does not automatically update this account.</p>
+      <p id="accountMessage" class="auth-message" role="status" aria-live="polite"></p>
+      <button id="accountSubmit" class="feature-button" type="submit">Update email</button>
     </form>
   </dialog>
 

@@ -204,6 +204,25 @@ router.post('/auth/login', async (req, res) => {
   res.set('Cache-Control', 'private, no-store').json({ user: { id: user.id, email: user.email } });
 });
 
+router.patch('/auth/account', requireAuth, async (req, res) => {
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  const currentPassword = String(req.body?.currentPassword || '');
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) return res.status(400).json({ error: 'Enter a valid new email address.' });
+  if (!currentPassword || currentPassword.length > 128) return res.status(400).json({ error: 'Enter your current password to update your email.' });
+
+  const user = await User.findById(req.user.id).select('+passwordHash');
+  if (!user || !(await verifyPassword(currentPassword, user.passwordHash))) return res.status(401).json({ error: 'Your current password is incorrect.' });
+  if (user.email === email) return res.json({ user: { id: user.id, email: user.email }, message: 'This email is already connected to your account.' });
+
+  try {
+    user.email = email;
+    await user.save();
+    res.set('Cache-Control', 'private, no-store').json({ user: { id: user.id, email: user.email }, message: 'Your account email was updated.' });
+  } catch (error) {
+    if (error.code === 11000) return res.status(409).json({ error: 'An account with this email already exists.' });
+    throw error;
+  }
+});
 router.get('/auth/me', requireAuth, (req, res) => res.json({ user: { id: req.user.id, email: req.user.email } }));
 router.post('/auth/logout', requireAuth, async (req, res) => { await destroySession(req, res); res.status(204).end(); });
 

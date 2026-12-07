@@ -958,9 +958,41 @@ function renderAccount(user) {
   currentUser = user;
   $('#authStatus').textContent = user ? user.email : 'Save places to your account';
   $('#btnAuth').hidden = Boolean(user);
+  $('#btnAccount').hidden = !user;
   $('#btnLogout').hidden = !user;
   updateAlertPlace();
   loadAlertHistory();
+}
+
+function openAccountDialog() {
+  if (!currentUser) return;
+  $('#accountCurrentEmail').textContent = currentUser.email;
+  $('#accountEmail').value = currentUser.email;
+  $('#accountPassword').value = '';
+  $('#accountMessage').textContent = '';
+  $('#accountDialog').showModal();
+  $('#accountEmail').focus();
+}
+
+async function submitAccountUpdate(event) {
+  event.preventDefault();
+  const button = $('#accountSubmit');
+  const message = $('#accountMessage');
+  button.disabled = true;
+  message.textContent = 'Updating your account…';
+  try {
+    const result = await api('/api/auth/account', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: $('#accountEmail').value, currentPassword: $('#accountPassword').value })
+    });
+    renderAccount(result.user);
+    $('#accountCurrentEmail').textContent = result.user.email;
+    $('#accountPassword').value = '';
+    message.textContent = result.message || 'Your account email was updated.';
+    showMessage(`Account email updated to ${result.user.email}.`);
+  } catch (error) { message.textContent = error.message; }
+  finally { button.disabled = false; }
 }
 
 async function loadAccount() {
@@ -1258,6 +1290,9 @@ $('#btnAuth').addEventListener('click', () => { setAuthMode('login'); $('#authDi
 $('#authClose').addEventListener('click', () => $('#authDialog').close());
 $('#authMode').addEventListener('click', () => setAuthMode(authMode === 'login' ? 'register' : 'login'));
 $('#authForm').addEventListener('submit', submitAuth);
+$('#btnAccount').addEventListener('click', openAccountDialog);
+$('#accountClose').addEventListener('click', () => $('#accountDialog').close());
+$('#accountForm').addEventListener('submit', submitAccountUpdate);
 $('#btnLogout').addEventListener('click', logout);
 window.addEventListener('resize', drawHistoryChart);
 
