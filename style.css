@@ -785,3 +785,57 @@
   .current__location { flex-basis:100%; }
   .current__info { flex:1 1 100%;justify-content:center; }
 }
+
+/* Keep feature-card actions contained at every viewport width. */
+.radar-heading-actions,
+.history-heading-actions {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.radar-heading-actions > *,
+.history-heading-actions > * {
+  min-width: 0;
+}
+
+@media (max-width: 600px) {
+  .radar-card .feature-heading,
+  .history-card .feature-heading {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .radar-heading-actions,
+  .history-heading-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    width: 100%;
+    gap: 8px;
+  }
+
+  .radar-heading-actions .section-language-picker,
+  .history-heading-actions .section-language-picker,
+  .radar-heading-actions .section-language-picker select,
+  .history-heading-actions .section-language-picker select {
+    width: 100%;
+  }
+
+  .radar-heading-actions .small-button {
+    justify-self: end;
+    padding-inline: 12px;
+    white-space: nowrap;
+  }
+}
+
+@media (max-width: 360px) {
+  .radar-heading-actions,
+  .history-heading-actions {
+    grid-template-columns: 1fr;
+  }
+
+  .radar-heading-actions .small-button,
+  .history-heading-actions .small-button {
+    justify-self: stretch;
+    width: 100%;
+  }
+}
