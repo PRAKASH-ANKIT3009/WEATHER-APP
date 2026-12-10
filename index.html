@@ -51,6 +51,12 @@
         <button id="btnLogout" class="small-button" type="button" hidden>Sign out</button>
       </div>
     </div>
+    <nav class="app-nav" aria-label="Main sections">
+      <a class="app-nav__link is-active" href="#home" data-section-link="home">Home</a>
+      <a class="app-nav__link" href="#kisan-mitra" data-section-link="kisan">Kisan Mitra</a>
+      <a class="app-nav__link" href="#travel-planner" data-section-link="travel">Travel Planner</a>
+      <a class="app-nav__link" href="#live-radar" data-section-link="radar">Live Radar</a>
+    </nav>
 
   </header>
 
@@ -88,7 +94,7 @@
 
   <main id="main" class="main wrapper">
 
-    <section class="hero">
+    <section id="home" class="hero" data-app-section="home">
       <div class="hero__content">
         <h1 class="hero__title">How's the sky looking today?</h1>
 
@@ -211,14 +217,14 @@
           <div><small id="heatLabel">HEAT INDEX</small><strong id="heatIndex">--°</strong><span id="heatAdvice">Awaiting forecast</span></div>
           <div><small id="uvLabel">UV INDEX</small><strong id="uvIndex">--</strong><span id="uvAdvice">Awaiting forecast</span></div>
           <div><small id="humidityLabel">HUMIDITY</small><strong id="healthHumidity">--%</strong><span id="humidityCaption">Relative humidity</span></div>
-          <div id="airQualityCard" class="aqi-metric" data-aqi-level="unknown"><small id="aqiLabel">AIR QUALITY · US AQI</small><strong id="airQualityIndex">--</strong><b id="airQualityCategory">Choose a place</b><span id="airQualityLocation">AQI for selected location</span><span id="airQualityAdvice">AQI 0–50 is generally considered Good.</span></div>
+          <div id="airQualityCard" class="aqi-metric" data-aqi-level="unknown"><small id="aqiLabel">AIR QUALITY · WAQI US AQI</small><strong id="airQualityIndex">--</strong><b id="airQualityCategory">Choose a place</b><span id="airQualityLocation">Nearest monitoring station will appear here</span><span id="airQualityAdvice">Live station AQI will appear after you choose a place.</span></div>
         </div>
-        <p id="healthFootnote" class="feature-footnote">Use this as a quick check before outdoor activity. AQI is a model estimate, not a nearby monitor reading.</p>
+        <p id="healthFootnote" class="feature-footnote">Live AQI comes from the nearest available monitoring station via WAQI/AQICN. It may not be a sensor at your exact coordinates.</p>
       </article>
 
 
 
-      <article class="feature-card planner-card block" aria-labelledby="plannerTitle">
+      <article id="travel-planner" class="feature-card planner-card block" data-app-section="travel" aria-labelledby="plannerTitle">
         <div class="feature-heading"><div><p id="plannerKicker" class="feature-kicker">SMART DAILY PLANNER</p><h2 id="plannerTitle">Plan your best day out</h2><p id="plannerSubtitle" class="planner-subtitle">Compare the coming forecast for travel and outdoor plans.</p></div><label class="section-language-picker"><span class="visually-hidden">Planner language</span><select id="plannerLanguage" aria-label="Planner language"><option value="en">English</option><option value="hi">हिन्दी</option></select></label></div>
         <div class="planner-location"><span>⌖</span><div><small id="plannerPlaceLabel">FORECAST LOCATION</small><strong id="plannerPlace">Choose a location above</strong></div></div>
         <label class="planner-activity-label"><span id="plannerActivityLabel">What are you planning?</span><select id="plannerActivity"><option value="travel">Travel / commute</option><option value="outing">Outdoor outing</option><option value="errands">Errands / market visit</option><option value="walk">Walk / exercise</option></select></label>
@@ -227,7 +233,7 @@
         <p id="plannerFootnote" class="feature-footnote">A forecast-based planning aid, not a travel guarantee. Check local alerts and recheck conditions before you leave.</p>
       </article>
 
-      <article class="feature-card farmer-card block">
+      <article id="kisan-mitra" class="feature-card farmer-card block" data-app-section="kisan">
         <div class="feature-heading"><div><p id="farmKicker" class="feature-kicker">FARMER WEATHER ASSISTANT</p><h2 id="farmHeading">Plan field work</h2><p id="farmSubtitle" class="farmer-subtitle">Simple weather guidance for your next farm task.</p></div><label class="farm-language-picker"><span id="farmLanguageLabel">LANGUAGE</span><select id="farmLanguage" aria-label="Farmer assistant language"><option value="en">English</option><option value="hi">हिन्दी</option></select></label></div>
         <div class="farmer-location"><span id="farmLocationLabel">FIELD LOCATION</span><strong id="farmLocation">Choose a place above</strong></div>
         <div class="farm-controls">
@@ -280,6 +286,12 @@
           <button id="btnAssistantSpeak" class="small-button" type="button" disabled aria-label="Listen to answer">🔊 Listen</button>
         </div>
         <form id="assistantForm" class="assistant-form"><input id="assistantQuestion" placeholder="कल सीतामढ़ी में बारिश होगी क्या?" aria-label="Weather question"><button type="submit">Ask</button></form>
+        <div class="assistant-prompts" aria-label="Suggested weather questions">
+          <button type="button" data-assistant-prompt="temperature">Today's temperature</button>
+          <button type="button" data-assistant-prompt="rain">Will it rain?</button>
+          <button type="button" data-assistant-prompt="outing">Is it good to go out?</button>
+          <button type="button" data-assistant-prompt="wind">Wind conditions</button>
+        </div>
         <p id="assistantVoiceStatus" class="assistant-voice-status" aria-live="polite">Type a question, or tap Speak and allow microphone access.</p>
         <p id="assistantAnswer" class="assistant-answer" aria-live="polite">Choose a language, then ask about today, tomorrow, or the day after.</p>
       </article>
@@ -302,7 +314,7 @@
         <p id="alertDisclaimer" class="alerts-card__footnote">Forecast-based notifications are estimates, not official emergency warnings. Your browser must allow notifications. GitHub’s scheduled checks and free hosting can be delayed.</p>
       </article>
 
-      <article class="feature-card radar-card block">
+      <article id="live-radar" class="feature-card radar-card block" data-app-section="radar">
         <div class="feature-heading"><div><p id="radarKicker" class="feature-kicker">LIVE RAIN RADAR</p><h2 id="radarTitle">Recent rain around this location</h2></div><div class="radar-heading-actions"><label class="section-language-picker"><span class="visually-hidden">Radar language</span><select id="radarLanguage" aria-label="Radar language"><option value="en">English</option><option value="hi">हिन्दी</option></select></label><button id="btnRadarRefresh" class="small-button" type="button">Refresh</button></div></div>
         <div id="radarMap" class="radar-map" role="img" aria-label="Recent weather radar map"></div>
         <div class="radar-controls"><button id="btnRadarPlay" type="button">▶ Play</button><input id="radarFrame" type="range" min="0" max="0" value="0" aria-label="Radar time"><span id="radarTime">Loading radar…</span></div>

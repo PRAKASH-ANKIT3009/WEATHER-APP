@@ -9,9 +9,6 @@ import { getWeatherForecast } from './weatherProvider.js';
 import { dispatchAlerts } from './alertService.js';
 
 const router = Router();
-const airQualityCache = new Map();
-const AIR_QUALITY_FRESH_MS = 30 * 60_000;
-const AIR_QUALITY_STALE_MS = 24 * 60 * 60_000;
 const mandiPriceCache = new Map();
 const DAY_MS = 24 * 60 * 60 * 1000;
 const INDIA_ZONE = 'Asia/Kolkata';
@@ -260,23 +257,37 @@ router.get('/weather', async (req, res) => {
 router.get('/air-quality', async (req, res) => {
   const latitude = Number(req.query.lat), longitude = Number(req.query.lon);
   if (!validCoordinates(latitude, longitude)) return res.status(400).json({ error: 'Valid coordinates are required.' });
-  const key = `${latitude.toFixed(2)},${longitude.toFixed(2)}`;
-  const cached = airQualityCache.get(key);
-  if (cached && Date.now() - cached.at < AIR_QUALITY_FRESH_MS) return res.json(cached.value);
-  const url = new URL('https://air-quality-api.open-meteo.com/v1/air-quality');
-  url.search = new URLSearchParams({ latitude: String(latitude), longitude: String(longitude), current: 'us_aqi,pm2_5,pm10', timezone: 'auto' });
+  const token = String(process.env.WAQI_TOKEN || '').trim();
+  if (!token) return res.status(503).json({ error: 'Live AQI is not configured yet. Add WAQI_TOKEN to the backend environment and redeploy.' });
+
+  // The token stays on the server. Do not move this request to browser JavaScript.
+  const url = new URL(`https://api.waqi.info/feed/geo:${latitude};${longitude}/`);
+  url.searchParams.set('token', token);
   try {
     const data = await fetchAirQuality(url);
-    const value = { usAqi: data.current?.us_aqi ?? null, pm25: data.current?.pm2_5 ?? null, pm10: data.current?.pm10 ?? null, time: data.current?.time ?? null, stale: false };
-    airQualityCache.set(key, { at: Date.now(), value });
-    if (airQualityCache.size > 300) airQualityCache.delete(airQualityCache.keys().next().value);
-    res.set('Cache-Control', 'public, max-age=1800').json(value);
+    if (data.status !== 'ok' || !data.data) {
+      const detail = String(data.data || data.reason || '').slice(0, 160);
+      throw new Error(`WAQI returned ${data.status || 'an invalid response'}${detail ? `: ${detail}` : ''}`);
+    }
+    const station = data.data.city || {};
+    const attributions = Array.isArray(data.data.attributions)
+      ? data.data.attributions.map(item => ({ name: String(item?.name || '').slice(0, 120), url: String(item?.url || '').slice(0, 300) })).filter(item => item.name)
+      : [];
+    const value = {
+      usAqi: data.data.aqi ?? null,
+      pm25: data.data.iaqi?.pm25?.v ?? null,
+      pm10: data.data.iaqi?.pm10?.v ?? null,
+      time: data.data.time?.s ?? null,
+      stationName: String(station.name || 'Nearest available monitoring station').slice(0, 180),
+      stationUrl: String(station.url || '').slice(0, 300),
+      attributions,
+      source: 'WAQI / AQICN'
+    };
+    // AQI is live station data: do not serve it from a long-lived cache.
+    res.set('Cache-Control', 'no-store').json(value);
   } catch (error) {
     logProviderFailure('air-quality', error);
-    if (cached && Date.now() - cached.at < AIR_QUALITY_STALE_MS) {
-      return res.set('Cache-Control', 'public, max-age=300').json({ ...cached.value, stale: true });
-    }
-    res.status(502).json({ error: 'Air quality data is temporarily unavailable. Please retry in a few minutes.' });
+    res.status(502).json({ error: 'Live AQI data is temporarily unavailable. Please retry in a few minutes.' });
   }
 });
 
@@ -421,6 +432,41 @@ function normalizePlaceQuery(query, language) {
   }).join(' ').trim();
 }
 
+function assistantIntent(question) {
+  if (/baarish|barish|rain|rainfall|बारिश|वर्षा|बरसात|বৃষ্টি|மழை|వర్షం|వాన|पाऊस/i.test(question)) return 'rain';
+  if (/temperature|temp|degree|degrees|celsius|fahrenheit|तापमान|डिग्री|ताप|গরম|তাপমাত্রা|வெப்ப|ఉష్ణోగ్రత|तापमान/i.test(question)) return 'temperature';
+  if (/humidity|nami|नमी|आर्द्रता|humidity|আর্দ্রতা|ஈரப்பதம்|తేమ/i.test(question)) return 'humidity';
+  if (/wind|hawa|havaa|hawae|हवा|आंधी|तूफान|ঝড়|காற்று|గాలి|वारा/i.test(question)) return 'wind';
+  if (/ghum|ghoom|tour|trip|travel|outing|picnic|walk|exercise|plan|jaana|jana|jaane|visit|bahar|outside|घूम|घुम|यात्रा|ट्रिप|प्लान|जाना|बाहर/i.test(question)) return 'outing';
+  return 'summary';
+}
+
+function assistantAnswer({ language, intent, dayName, placeName, min, max, rainChance, rainfall, wind, humidity, thunder, condition, currentTemperature }) {
+  const rain = rainChance == null ? '—' : `${rainChance}%`;
+  if (language === 'hi') {
+    if (intent === 'temperature') return `${dayName} ${placeName} में तापमान लगभग ${min}°C से ${max}°C रहेगा${currentTemperature != null ? `। अभी करीब ${Math.round(currentTemperature)}°C है` : ''}।`;
+    if (intent === 'humidity') return `${dayName} ${placeName} में औसत नमी करीब ${humidity ?? '—'}% रहने का अनुमान है। तापमान ${min}°C से ${max}°C के बीच रह सकता है।`;
+    if (intent === 'wind') return `${dayName} ${placeName} में हवा की अधिकतम रफ्तार करीब ${wind ?? '—'} km/h रह सकती है${thunder >= 40 ? ` और गरज-बिजली का संकेत ${thunder}% तक है` : ''}।`;
+    if (intent === 'outing') {
+      const unsafe = (rainChance ?? 0) >= 60 || rainfall >= 5 || thunder >= 40 || (wind ?? 0) >= 35;
+      const caution = !unsafe && ((rainChance ?? 0) >= 30 || rainfall >= 1 || (wind ?? 0) >= 25 || max >= 37);
+      const verdict = unsafe ? 'घूमने का प्लान टालना या indoor रखना बेहतर रहेगा' : caution ? 'घूमने जा सकते हैं, लेकिन थोड़ा सावधान रहना बेहतर होगा' : 'घूमने का प्लान अच्छा रहेगा';
+      return `${dayName} ${placeName} में ${verdict}। तापमान ${min}°C–${max}°C, बारिश की संभावना ${rain}, अनुमानित बारिश ${rainfall} mm और हवा ${wind ?? '—'} km/h तक रह सकती है।`;
+    }
+    return `${dayName} ${placeName} में ${condition} रहने का अनुमान है। तापमान ${min}°C–${max}°C, बारिश की संभावना ${rain} और अनुमानित बारिश ${rainfall} mm है।`;
+  }
+  if (intent === 'temperature') return `${dayName} in ${placeName}: about ${min}°C to ${max}°C${currentTemperature != null ? `, currently near ${Math.round(currentTemperature)}°C` : ''}.`;
+  if (intent === 'humidity') return `${dayName} in ${placeName}, average humidity is expected to be around ${humidity ?? '—'}%, with temperatures near ${min}°C to ${max}°C.`;
+  if (intent === 'wind') return `${dayName} in ${placeName}, wind may reach about ${wind ?? '—'} km/h${thunder >= 40 ? `, with a ${thunder}% thunderstorm signal` : ''}.`;
+  if (intent === 'outing') {
+    const unsafe = (rainChance ?? 0) >= 60 || rainfall >= 5 || thunder >= 40 || (wind ?? 0) >= 35;
+    const caution = !unsafe && ((rainChance ?? 0) >= 30 || rainfall >= 1 || (wind ?? 0) >= 25 || max >= 37);
+    const verdict = unsafe ? 'postponing or choosing an indoor plan is better' : caution ? 'an outing is possible, but take precautions' : 'it looks good for an outing';
+    return `${dayName} in ${placeName}, ${verdict}. Temperature: ${min}°C–${max}°C; rain chance: ${rain}; expected rain: ${rainfall} mm; wind: up to ${wind ?? '—'} km/h.`;
+  }
+  return `${dayName} in ${placeName}: ${condition}, ${min}°C–${max}°C, rain chance ${rain}, and around ${rainfall} mm of rain.`;
+}
+
 router.post('/assistant', async (req, res) => {
   const question = String(req.body?.question || '').trim();
   const language = ['en', 'hi', 'bn', 'ta', 'te', 'mr'].includes(req.body?.language) ? req.body.language : 'hi';
@@ -433,8 +479,8 @@ router.post('/assistant', async (req, res) => {
     mr: 'आज उद्या परवा हवामान पाऊस पडेल मध्ये येथे काय कसे कशी तापमान सांगा किती'
   };
   const stopWords = new Set((
-    'kal aaj parso tomorrow today day after mein me par ka ki ke ko se kya hogi hoga hoge hai hain ho weather mausam forecast temperature temp baarish barish rain rainfall pani batao bataiye bata dena kitna kitni kaisa kaisi rahega rahegi rahe chance thand thandi garmi garam aandhi toofan hawa tez zyada zyaada kam will it be is there in at please tell me ' +
-    'कल आज परसों में मे पर का की के को से क्या होगी होगा होंगे है हैं मौसम पूर्वानुमान तापमान बारिश वर्षा बरसात पानी बताओ बताइए बताना कितना कितनी कैसा कैसी रहेगा रहेगी रहेंगे संभावना अगले दिन तेज हवा आंधी तूफान ठंड ठंडी गर्मी गर्म गरम ज्यादा अधिक कम पड़ेगी पड़ेगा मिलेगी मिलेगा ' +
+    'kal aaj parso tomorrow today day after mein me par ka ki ke ko se kya hogi hoga hoge hai hain ho weather mausam forecast temperature temp degree degrees celsius fahrenheit baarish barish rain rainfall pani batao bataiye bata dena kitna kitni kaisa kaisi rahega rahegi rahe chance thand thandi garmi garam aandhi toofan hawa tez zyada zyaada kam ghumne ghoomne ghum jana jaane jaa travel trip tour outing picnic walk exercise plan visit bahar outside good bad acha accha achhi kharab will it be is there in at please tell me ' +
+    'कल आज परसों में मे पर का की के को से क्या होगी होगा होंगे है हैं मौसम पूर्वानुमान तापमान डिग्री बारिश वर्षा बरसात पानी बताओ बताइए बताना कितना कितनी कैसा कैसी रहेगा रहेगी रहेंगे संभावना अगले दिन तेज हवा आंधी तूफान ठंड ठंडी गर्मी गर्म गरम ज्यादा अधिक कम पड़ेगी पड़ेगा मिलेगी मिलेगा घूमने घूम जाना जाएँ यात्रा ट्रिप प्लान बाहर अच्छा अच्छी खराब ' +
     (localizedWords[language] || '')
   ).toLowerCase().split(/\s+/));
   for (const word of 'the a an what where when how like of for city town district state tell me please'.split(/\s+/)) stopWords.add(word);
@@ -481,22 +527,20 @@ router.post('/assistant', async (req, res) => {
     const thunder = data.hourly.thunderstorm_probability || [];
     const date = data.daily.time[dayIndex];
     const thunderForDay = Math.max(0, ...thunder.filter((_value, index) => data.hourly.time[index].startsWith(date)));
-    let answer;
+    const intent = assistantIntent(question);
     const conditions = copy.conditions;
     const condition = [0, 1].includes(weather) ? conditions[0] : weather === 2 ? conditions[1] : weather === 3 ? conditions[2] : [45, 48].includes(weather) ? conditions[3] : [95, 96, 99].includes(weather) ? conditions[5] : [51, 53, 55, 61, 63, 65, 80, 81, 82].includes(weather) ? conditions[4] : conditions[6];
-    const rainQuestion = /baarish|barish|rain|बारिश|वर्षा|बरसात|বৃষ্টি|மழை|వర్షం|వాన|पाऊस/i.test(question);
     const placeName = name || place.admin || place.country || '';
-    if (rainQuestion) {
-      answer = rainChance == null
-        ? copy.noProbability(dayName, placeName, condition)
-        : rainChance >= 50
-          ? copy.rain(dayName, placeName, rainChance, rainfall)
-          : copy.lowRain(dayName, placeName, rainChance, rainfall);
-    } else {
-      answer = copy.summary(dayName, placeName, condition, min, max, rainChance == null ? copy.unavailable : `${rainChance}%`);
-    }
-    if (thunderForDay >= 40) answer += copy.storm(thunderForDay);
-    res.json({ answer, place, day: date, rainChance, rainfall, thunderstormProbability: thunderForDay, source: data.source || 'Open-Meteo forecast' });
+    const dayHours = data.hourly.time.reduce((indices, time, index) => time.startsWith(date) ? [...indices, index] : indices, []);
+    const values = field => dayHours.map(index => data.hourly[field]?.[index]).filter(Number.isFinite);
+    const averageHumidity = values('relative_humidity_2m');
+    const humidity = averageHumidity.length ? Math.round(averageHumidity.reduce((sum, value) => sum + value, 0) / averageHumidity.length) : null;
+    const winds = values('wind_speed_10m');
+    const wind = winds.length ? Math.round(Math.max(...winds)) : Math.round(data.daily.wind_speed_10m_max?.[dayIndex] ?? 0);
+    let answer = assistantAnswer({ language, intent, dayName, placeName, min, max, rainChance, rainfall, wind, humidity, thunder: thunderForDay, condition, currentTemperature: dayIndex === 0 ? data.current?.temperature_2m : null });
+    if (intent === 'rain' && rainChance != null) answer = rainChance >= 50 ? copy.rain(dayName, placeName, rainChance, rainfall) : copy.lowRain(dayName, placeName, rainChance, rainfall);
+    if (thunderForDay >= 40 && intent !== 'wind') answer += copy.storm(thunderForDay);
+    res.json({ answer, intent, place, day: date, rainChance, rainfall, humidity, wind, thunderstormProbability: thunderForDay, source: data.source || 'Open-Meteo forecast' });
   } catch { res.status(502).json({ error: copy.forecastError }); }
 });
 

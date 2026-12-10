@@ -780,6 +780,14 @@ function updateAssistantLanguage() {
     : `${option.textContent} selected. Voice input is not supported here; type your question below.`;
 }
 
+function assistantPrompt(type) {
+  const hindi = selectedAssistantLanguage() === 'hi';
+  const prompts = hindi
+    ? { temperature: 'आज तापमान कितना रहेगा?', rain: 'आज बारिश होगी क्या?', outing: 'आज घूमने जाना कैसा रहेगा?', wind: 'आज हवा कितनी तेज चलेगी?' }
+    : { temperature: 'What will the temperature be today?', rain: 'Will it rain today?', outing: 'Is today good for an outing?', wind: 'How windy will it be today?' };
+  return prompts[type] || prompts.temperature;
+}
+
 function setupAssistantVoice() {
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SpeechRecognition) {
@@ -1177,12 +1185,41 @@ async function useMyLocation() {
   );
 }
 
+// Only use device location automatically when the visitor has already granted it.
+// This never opens a new browser permission prompt during app startup.
+async function loadPreviouslyPermittedLocation() {
+  if (!navigator.geolocation || !navigator.permissions?.query) return false;
+  try {
+    const permission = await navigator.permissions.query({ name: 'geolocation' });
+    if (permission.state !== 'granted') return false;
+    const position = await new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(resolve, reject, {
+      enableHighAccuracy: false, timeout: 8000, maximumAge: 300000
+    }));
+    return loadWeather({
+      name: 'Your location', country: '', admin: 'Device location',
+      latitude: position.coords.latitude, longitude: position.coords.longitude
+    });
+  } catch { return false; }
+}
+
+function initialiseSectionNavigation() {
+  const links = [...document.querySelectorAll('[data-section-link]')];
+  const sections = [...document.querySelectorAll('[data-app-section]')];
+  if (!links.length || !sections.length || !('IntersectionObserver' in window)) return;
+  const setActive = key => links.forEach(link => link.classList.toggle('is-active', link.dataset.sectionLink === key));
+  const observer = new IntersectionObserver(entries => {
+    const visible = entries.filter(entry => entry.isIntersecting).sort((a, b) => b.intersectionRatio - a.intersectionRatio)[0];
+    if (visible) setActive(visible.target.dataset.appSection);
+  }, { rootMargin: '-18% 0px -66% 0px', threshold: [0.05, 0.25, 0.5] });
+  sections.forEach(section => observer.observe(section));
+}
+
 // Independent language preferences for the weather tools below.
 const sectionLanguages = ['health', 'awareness', 'planner', 'alerts', 'radar', 'history'];
 const sectionCopy = {
   health: {
-    en: { kicker:'HEALTH & WEATHER INDEX',title:'Take care outside',heat:'HEAT INDEX',uv:'UV INDEX',humidity:'HUMIDITY',humidityCaption:'Relative humidity',aqi:'AIR QUALITY · US AQI',foot:'Use this as a quick check before outdoor activity. AQI is a model estimate, not a nearby monitor reading.',heatHigh:'High heat: rest and hydrate',heatHot:'Hot: take shade breaks',heatOk:'Heat stress looks lower',uvMissing:'UV data unavailable from backup forecast',uvVery:'Very high: cover up',uvHigh:'High: use sun protection',uvModerate:'Moderate: limit midday sun',uvLow:'Low UV level' },
-    hi: { kicker:'स्वास्थ्य और मौसम सूचकांक',title:'बाहर सावधानी रखें',heat:'हीट इंडेक्स',uv:'यूवी इंडेक्स',humidity:'नमी',humidityCaption:'हवा में सापेक्ष नमी',aqi:'वायु गुणवत्ता · US AQI',foot:'बाहर जाने से पहले इसे त्वरित संकेत की तरह देखें। AQI मॉडल का अनुमान है, पास के मॉनिटर की रीडिंग नहीं।',heatHigh:'तेज़ गर्मी: आराम करें और पानी पिएँ',heatHot:'गर्मी है: छाँव में विराम लें',heatOk:'गर्मी का जोखिम कम दिख रहा है',uvMissing:'बैकअप पूर्वानुमान में UV डेटा उपलब्ध नहीं',uvVery:'बहुत अधिक: त्वचा ढकें',uvHigh:'अधिक: धूप से बचाव करें',uvModerate:'मध्यम: दोपहर की धूप सीमित रखें',uvLow:'UV स्तर कम' }
+    en: { kicker:'HEALTH & WEATHER INDEX',title:'Take care outside',heat:'HEAT INDEX',uv:'UV INDEX',humidity:'HUMIDITY',humidityCaption:'Relative humidity',aqi:'AIR QUALITY · WAQI US AQI',foot:'Live AQI comes from the nearest available monitoring station via WAQI/AQICN. It may not be a sensor at your exact coordinates.',heatHigh:'High heat: rest and hydrate',heatHot:'Hot: take shade breaks',heatOk:'Heat stress looks lower',uvMissing:'UV data unavailable from backup forecast',uvVery:'Very high: cover up',uvHigh:'High: use sun protection',uvModerate:'Moderate: limit midday sun',uvLow:'Low UV level' },
+    hi: { kicker:'स्वास्थ्य और मौसम सूचकांक',title:'बाहर सावधानी रखें',heat:'हीट इंडेक्स',uv:'यूवी इंडेक्स',humidity:'नमी',humidityCaption:'हवा में सापेक्ष नमी',aqi:'वायु गुणवत्ता · WAQI US AQI',foot:'लाइव AQI WAQI/AQICN के निकटतम उपलब्ध मॉनिटरिंग स्टेशन से आता है। यह आपके ठीक निर्देशांक पर सेंसर रीडिंग नहीं भी हो सकता।',heatHigh:'तेज़ गर्मी: आराम करें और पानी पिएँ',heatHot:'गर्मी है: छाँव में विराम लें',heatOk:'गर्मी का जोखिम कम दिख रहा है',uvMissing:'बैकअप पूर्वानुमान में UV डेटा उपलब्ध नहीं',uvVery:'बहुत अधिक: त्वचा ढकें',uvHigh:'अधिक: धूप से बचाव करें',uvModerate:'मध्यम: दोपहर की धूप सीमित रखें',uvLow:'UV स्तर कम' }
   },
   awareness: {
     en: { kicker:'WEATHER AWARENESS',title:'Make a weather-smart plan',how:'How to use this',howText:'Check the score, read today’s main weather factor, then use the hourly forecast to choose a safer time. Conditions can change, so check again before leaving.',good:'70–100 · Better window',mid:'40–69 · Plan with care',low:'0–39 · Consider changing plans',head:'A lovely time to head out',short:'A short outing could work',cozy:'Make it a cozy day',rainUnknown:'Rain probability is unavailable. Check the sky and carry an umbrella if needed.',rain:'Rain is likely today. Carry an umbrella and keep plans flexible.',heat:'High heat is possible. Avoid strenuous outdoor activity in the hottest hours.',wind:'It may feel breezy. Choose a sheltered route and bring a light layer.',goodText:'Conditions look comfortable for a walk, errands or an outdoor break.',care:'Check the hourly outlook for a more comfortable time to head out.' },
@@ -1213,7 +1250,48 @@ function applySectionLanguage(section){
 }
 
 function renderHealthIndex(){if(!weatherData)return;const c=sectionCopy.health[featureLang('health')],heatC=currentHeatC(),uv=weatherData.current.uv_index??weatherData.daily.uv_index_max[0],unit=ddlUnits.value==='F'?'F':'C',value=unit==='F'?heatC*9/5+32:heatC;$('#heatIndex').textContent=`${Math.round(value)}°${unit}`;txt('heatAdvice',heatC>=40?c.heatHigh:heatC>=32?c.heatHot:c.heatOk);$('#uvIndex').textContent=uv==null?'N/A':Number(uv).toFixed(1);txt('uvAdvice',uv==null?c.uvMissing:uv>=8?c.uvVery:uv>=6?c.uvHigh:uv>=3?c.uvModerate:c.uvLow);$('#healthHumidity').textContent=`${weatherData.current.relative_humidity_2m}%`;}
-async function loadAirQuality(place){const requestId=++airQualityRequest,l=featureLang('health'),h=l==='hi',label=[place.name,place.admin,place.state,place.country].filter(Boolean).join(', ');txt('airQualityLocation',`${h?'स्थान:':'For '}${label|| (h?'चुने हुए निर्देशांक':'selected coordinates')}`);$('#airQualityCard').dataset.aqiLevel='loading';txt('airQualityIndex','…');txt('airQualityCategory',h?'लोड हो रहा है':'Loading');txt('airQualityAdvice',h?'इस स्थान का AQI प्राप्त हो रहा है':'Fetching AQI for this location');try{const data=await api(`/api/air-quality?lat=${place.latitude}&lon=${place.longitude}`);if(requestId!==airQualityRequest)return;const aqi=data.usAqi==null?NaN:Number(data.usAqi),tiers=h?[{max:50,level:'good',name:'अच्छा',advice:'0–50: हवा की गुणवत्ता संतोषजनक; सामान्य बाहरी गतिविधि आमतौर पर ठीक है।'},{max:100,level:'moderate',name:'मध्यम',advice:'51–100: अधिकांश लोगों के लिए स्वीकार्य; संवेदनशील लोगों को भारी गतिविधि सीमित करनी चाहिए।'},{max:150,level:'sensitive',name:'संवेदनशील समूहों के लिए खराब',advice:'101–150: बच्चे, बुज़ुर्ग और हृदय/फेफड़ों के रोगी लंबे बाहरी परिश्रम को कम करें।'},{max:200,level:'unhealthy',name:'खराब',advice:'151–200: सभी प्रभावित हो सकते हैं; लंबे समय का बाहरी परिश्रम घटाएँ।'},{max:300,level:'very-unhealthy',name:'बहुत खराब',advice:'201–300: सभी के लिए जोखिम बढ़ा; कठिन बाहरी गतिविधि से बचें।'},{max:Infinity,level:'hazardous',name:'खतरनाक',advice:'301+: बाहर मेहनत से बचें और स्थानीय स्वास्थ्य सलाह मानें।'}]:[{max:50,level:'good',name:'Good',advice:'0–50: air is generally satisfactory; normal outdoor activity is usually okay.'},{max:100,level:'moderate',name:'Moderate',advice:'51–100: acceptable for most people; sensitive people should limit prolonged heavy outdoor activity.'},{max:150,level:'sensitive',name:'Unhealthy for sensitive groups',advice:'101–150: children, older adults, and people with heart or lung conditions should reduce prolonged outdoor exertion.'},{max:200,level:'unhealthy',name:'Unhealthy',advice:'151–200: everyone may be affected; reduce prolonged outdoor exertion.'},{max:300,level:'very-unhealthy',name:'Very unhealthy',advice:'201–300: health risk is increased for everyone; avoid strenuous outdoor activity.'},{max:Infinity,level:'hazardous',name:'Hazardous',advice:'301+: avoid outdoor exertion and follow local health advisories.'}],tier=tiers.find(x=>aqi<=x.max);$('#airQualityCard').dataset.aqiLevel=tier?.level||'unknown';txt('airQualityIndex',Number.isFinite(aqi)?String(Math.round(aqi)):'N/A');txt('airQualityCategory',tier?.name||(h?'अनुपलब्ध':'Unavailable'));const measured=data.time?new Date(data.time).toLocaleString(h?'hi-IN':'en-US'):'';txt('airQualityAdvice',Number.isFinite(aqi)?`${tier.advice} ${h?'मॉडल अनुमान':'Model estimate'}${measured?` (${measured})`:''}; ${h?'यह पास के मॉनिटर की रीडिंग नहीं है।':'not a nearby monitor reading.'}`:h?'इन निर्देशांकों के लिए AQI अभी उपलब्ध नहीं। बाद में फिर कोशिश करें।':'AQI is unavailable for these coordinates right now. Try again later.');}catch(error){if(requestId!==airQualityRequest)return;$('#airQualityCard').dataset.aqiLevel='unknown';txt('airQualityIndex','N/A');txt('airQualityCategory',l==='hi'?'अनुपलब्ध':'Unavailable');txt('airQualityAdvice',error.message);}}
+async function loadAirQuality(place) {
+  const requestId = ++airQualityRequest;
+  const language = featureLang('health');
+  const hindi = language === 'hi';
+  const requestedPlace = [place.name, place.admin, place.state, place.country].filter(Boolean).join(', ');
+  txt('airQualityLocation', hindi ? 'निकटतम लाइव स्टेशन खोजा जा रहा है…' : 'Finding the nearest live station…');
+  $('#airQualityCard').dataset.aqiLevel = 'loading';
+  txt('airQualityIndex', '…');
+  txt('airQualityCategory', hindi ? 'लोड हो रहा है' : 'Loading');
+  txt('airQualityAdvice', hindi ? 'WAQI/AQICN से लाइव AQI लिया जा रहा है' : 'Fetching live AQI from WAQI/AQICN');
+  try {
+    const data = await api(`/api/air-quality?lat=${place.latitude}&lon=${place.longitude}`);
+    if (requestId !== airQualityRequest) return;
+    const aqi = data.usAqi == null ? NaN : Number(data.usAqi);
+    const tiers = hindi
+      ? [{max:50,level:'good',name:'अच्छा',advice:'0–50: हवा की गुणवत्ता संतोषजनक; सामान्य बाहरी गतिविधि आमतौर पर ठीक है।'},{max:100,level:'moderate',name:'मध्यम',advice:'51–100: अधिकांश लोगों के लिए स्वीकार्य; संवेदनशील लोगों को भारी गतिविधि सीमित करनी चाहिए।'},{max:150,level:'sensitive',name:'संवेदनशील समूहों के लिए खराब',advice:'101–150: बच्चे, बुज़ुर्ग और हृदय/फेफड़ों के रोगी लंबे बाहरी परिश्रम को कम करें।'},{max:200,level:'unhealthy',name:'खराब',advice:'151–200: सभी प्रभावित हो सकते हैं; लंबे समय का बाहरी परिश्रम घटाएँ।'},{max:300,level:'very-unhealthy',name:'बहुत खराब',advice:'201–300: सभी के लिए जोखिम बढ़ा; कठिन बाहरी गतिविधि से बचें।'},{max:Infinity,level:'hazardous',name:'खतरनाक',advice:'301+: बाहर मेहनत से बचें और स्थानीय स्वास्थ्य सलाह मानें।'}]
+      : [{max:50,level:'good',name:'Good',advice:'0–50: air is generally satisfactory; normal outdoor activity is usually okay.'},{max:100,level:'moderate',name:'Moderate',advice:'51–100: acceptable for most people; sensitive people should limit prolonged heavy outdoor activity.'},{max:150,level:'sensitive',name:'Unhealthy for sensitive groups',advice:'101–150: children, older adults, and people with heart or lung conditions should reduce prolonged outdoor exertion.'},{max:200,level:'unhealthy',name:'Unhealthy',advice:'151–200: everyone may be affected; reduce prolonged outdoor exertion.'},{max:300,level:'very-unhealthy',name:'Very unhealthy',advice:'201–300: health risk is increased for everyone; avoid strenuous outdoor activity.'},{max:Infinity,level:'hazardous',name:'Hazardous',advice:'301+: avoid outdoor exertion and follow local health advisories.'}];
+    const tier = tiers.find(item => aqi <= item.max);
+    $('#airQualityCard').dataset.aqiLevel = tier?.level || 'unknown';
+    txt('airQualityIndex', Number.isFinite(aqi) ? String(Math.round(aqi)) : 'N/A');
+    txt('airQualityCategory', tier?.name || (hindi ? 'अनुपलब्ध' : 'Unavailable'));
+    const station = data.stationName || requestedPlace || (hindi ? 'निकटतम उपलब्ध स्टेशन' : 'Nearest available station');
+    const measuredAt = data.time ? ` · ${data.time}` : '';
+    txt('airQualityLocation', `${hindi ? 'स्टेशन:' : 'Station:'} ${station}${measuredAt}`);
+    const pollutants = [data.pm25 != null ? `PM2.5 ${data.pm25}` : '', data.pm10 != null ? `PM10 ${data.pm10}` : ''].filter(Boolean).join(' · ');
+    const source = data.source || 'WAQI/AQICN';
+    const attribution = Array.isArray(data.attributions)
+      ? data.attributions.map(item => item?.name).filter(Boolean).join(' · ').slice(0, 220)
+      : '';
+    const sourceLine = attribution ? `${source} · ${attribution}` : source;
+    txt('airQualityAdvice', Number.isFinite(aqi)
+      ? `${tier.advice} ${pollutants ? `${pollutants}. ` : ''}${hindi ? `लाइव स्रोत: ${sourceLine}; यह चुनी जगह से अलग निकटतम स्टेशन हो सकता है।` : `Live source: ${sourceLine}; this may be the nearest station rather than a sensor at the selected coordinates.`}`
+      : (hindi ? 'इस स्थान के पास लाइव AQI स्टेशन डेटा अभी उपलब्ध नहीं है।' : 'Live AQI station data is not available near this location right now.'));
+  } catch (error) {
+    if (requestId !== airQualityRequest) return;
+    $('#airQualityCard').dataset.aqiLevel = 'unknown';
+    txt('airQualityIndex', 'N/A');
+    txt('airQualityCategory', hindi ? 'अनुपलब्ध' : 'Unavailable');
+    txt('airQualityLocation', requestedPlace || (hindi ? 'चुना हुआ स्थान' : 'Selected location'));
+    txt('airQualityAdvice', error.message);
+  }
+}
 
 function renderActivityTip(){if(!weatherData)return;const c=sectionCopy.awareness[featureLang('awareness')],rain=weatherData.daily.precipitation_probability_max[0],wu=weatherData.current_units.wind_speed_10m||'',wind=weatherData.current.wind_speed_10m*(wu.includes('mph')||wu.includes('mp/h')?1.609:1),heat=currentHeatC(),score=Math.max(8,Math.round(92-Math.min(45,(rain??30)*.55)-Math.min(24,Math.max(0,wind-15)*1.2)-(heat>38?18:0)));txt('activityScore',`${score}/100`);txt('awarenessTitle',score>=72?c.head:score>=45?c.short:c.cozy);txt('activityText',rain==null?c.rainUnknown:rain>=55?c.rain:heat>=40?c.heat:wind>=28?c.wind:score>=72?c.goodText:c.care);}
 
@@ -1279,6 +1357,10 @@ setupAssistantVoice();
 assistantLanguage.addEventListener('change', updateAssistantLanguage);
 assistantSpeakButton.addEventListener('click', speakAssistantAnswer);
 $('#assistantForm').addEventListener('submit', askWeatherAssistant);
+document.querySelectorAll('[data-assistant-prompt]').forEach(button => button.addEventListener('click', () => {
+  assistantQuestion.value = assistantPrompt(button.dataset.assistantPrompt);
+  $('#assistantForm').requestSubmit();
+}));
 $('#historyRange').addEventListener('change', event => loadHistory(event.target.value));
 $('#btnAlerts').addEventListener('click', toggleAlerts);
 try {
@@ -1312,6 +1394,7 @@ $('#accountClose').addEventListener('click', () => $('#accountDialog').close());
 $('#accountForm').addEventListener('submit', submitAccountUpdate);
 $('#btnLogout').addEventListener('click', logout);
 window.addEventListener('resize', drawHistoryChart);
+initialiseSectionNavigation();
 
 (async function startApp() {
   if (await openBackendIfAvailable()) return;
@@ -1328,6 +1411,7 @@ window.addEventListener('resize', drawHistoryChart);
       const loadedOfflinePlace = await loadWeather(lastPlace);
       if (loadedOfflinePlace) return;
     }
+    if (await loadPreviouslyPermittedLocation()) return;
     try {
       const defaults = await api('/api/search?q=Patna');
       if (defaults[0]) await loadWeather(defaults[0]);
