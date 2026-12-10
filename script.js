@@ -607,6 +607,43 @@ function indiaCropSeason() {
   return 'zaid';
 }
 
+function renderCropReadiness({ lang, soilKey, soilMatch, hasPh, phMatch, seasonMatch }) {
+  const rainChance = weatherData?.daily?.precipitation_probability_max?.[0];
+  const maxTemp = weatherData?.daily?.temperature_2m_max?.[0];
+  let score = 20;
+  const factors = [];
+  score += seasonMatch ? 25 : 8;
+  factors.push(seasonMatch ? (lang === 'hi' ? 'मौसम का सामान्य मेल अच्छा है' : 'season broadly fits') : (lang === 'hi' ? 'मौसम का स्थानीय मिलान जाँचें' : 'verify the local crop calendar'));
+  score += soilKey === 'unknown' ? 10 : soilMatch ? 20 : 3;
+  factors.push(soilKey === 'unknown' ? (lang === 'hi' ? 'मिट्टी जाँच जोड़ें' : 'add a soil test') : soilMatch ? (lang === 'hi' ? 'मिट्टी का मेल ठीक है' : 'soil broadly fits') : (lang === 'hi' ? 'मिट्टी का मेल सीमित है' : 'soil fit is limited'));
+  score += !hasPh ? 10 : phMatch ? 20 : 3;
+  factors.push(!hasPh ? (lang === 'hi' ? 'pH रिपोर्ट से भरोसा बढ़ेगा' : 'a pH report improves confidence') : phMatch ? (lang === 'hi' ? 'pH सीमा में है' : 'pH is in range') : (lang === 'hi' ? 'pH पर स्थानीय सलाह लें' : 'get local pH advice'));
+  if (rainChance == null) {
+    score += 10;
+    factors.push(lang === 'hi' ? 'आज का वर्षा संकेत उपलब्ध नहीं' : 'today’s rain signal is unavailable');
+  } else if (rainChance >= 75) {
+    score += 3;
+    factors.push(lang === 'hi' ? `बारिश की संभावना ${rainChance}% है` : `rain chance is ${rainChance}%`);
+  } else if (rainChance >= 45) {
+    score += 9;
+    factors.push(lang === 'hi' ? `बारिश की संभावना ${rainChance}% है` : `rain chance is ${rainChance}%`);
+  } else {
+    score += 15;
+    factors.push(lang === 'hi' ? 'बारिश का तात्कालिक जोखिम कम है' : 'near-term rain risk is lower');
+  }
+  if (Number.isFinite(maxTemp) && maxTemp >= 40) {
+    score -= 8;
+    factors.push(lang === 'hi' ? 'तेज़ गर्मी में पानी/छाया की योजना रखें' : 'plan for heat and water needs');
+  }
+  score = Math.max(0, Math.min(100, Math.round(score)));
+  const level = score >= 75 ? 'ready' : score >= 50 ? 'watch' : 'caution';
+  const verdict = score >= 75 ? (lang === 'hi' ? 'तैयारी का संकेत अच्छा है' : 'good starting readiness') : score >= 50 ? (lang === 'hi' ? 'पहले कुछ जाँचें पूरी करें' : 'complete a few checks first') : (lang === 'hi' ? 'स्थानीय सलाह के बिना आगे न बढ़ें' : 'seek local advice before proceeding');
+  $('#cropReadiness').dataset.level = level;
+  $('#cropReadinessLabel').textContent = lang === 'hi' ? 'फसल तैयारी स्कोर' : 'CROP READINESS SCORE';
+  $('#cropReadinessScore').textContent = `${score}/100`;
+  $('#cropReadinessText').textContent = `${verdict} · ${factors.slice(0, 3).join(' · ')}.`;
+}
+
 function renderCropPlan() {
   const lang = $('#cropAdvisorLanguage').value === 'hi' ? 'hi' : 'en';
   const copy = advisorText[lang];
@@ -637,6 +674,7 @@ function renderCropPlan() {
   $('#cropFitTitle').textContent = title;
   $('#cropFitText').textContent = details.join(' ');
   $('#cropStageTip').textContent = `${crop[lang]} · ${lang === 'hi' ? 'अनुमानित pH सीमा' : 'broad pH range'}: ${crop.ph[0]}–${crop.ph[1]} · ${lang === 'hi' ? 'स्थान' : 'Location'}: ${placeName}`;
+  renderCropReadiness({ lang, soilKey, soilMatch, hasPh, phMatch, seasonMatch });
 
   const soilOptions = soilKey === 'unknown' ? ['loam', 'alluvial', 'sandy', 'clay', 'black'] : [soilKey];
   const ranked = Object.entries(advisorCrops).map(([key, profile]) => {
