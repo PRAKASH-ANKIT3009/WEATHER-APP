@@ -43,7 +43,7 @@ async function start() {
   await Promise.all([User.init(), AuthSession.init(), AlertSubscription.init(), WeatherCache.init()]);
   configurePush();
   startAlertMonitor();
-  app.listen(port, () => console.log(`Mausam Dost running at http://localhost:${port}`));
+  app.listen(port, () => console.log(`Mausam Saathi running at http://localhost:${port}`));
 }
 
 start().catch(error => {

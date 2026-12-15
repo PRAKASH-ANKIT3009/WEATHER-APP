@@ -10,11 +10,14 @@
     "build:netlify": "node scripts/build-netlify.js",
     "generate:vapid": "node scripts/generate-vapid.js"
   },
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "dependencies": {
     "dotenv": "^16.6.1",
     "express": "^5.1.0",
     "mongoose": "^9.13.2",
+    "nodemailer": "^7.0.13",
     "web-push": "^3.6.7"
   }
 }

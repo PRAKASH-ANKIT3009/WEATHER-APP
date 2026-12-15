@@ -1057,11 +1057,51 @@ function setAuthMode(mode) {
     ? 'Create a secure account to keep your saved places and weather alerts with you.'
     : 'Sign in to sync saved places and weather alerts securely across your devices.';
   $('#authPassword').placeholder = registering ? 'Use at least 8 characters' : 'Enter your password';
-  $('#authPassword').type = 'password';
-  $('#btnPasswordVisibility').textContent = 'Show';
-  $('#btnPasswordVisibility').setAttribute('aria-label', 'Show password');
-  $('#btnPasswordVisibility').setAttribute('aria-pressed', 'false');
   $('#authMessage').textContent = registering ? 'Use at least 8 characters for your password.' : '';
+}
+
+let resetToken = new URLSearchParams(location.search).get('reset') || '';
+
+function openPasswordReset(token = '') {
+  resetToken = token;
+  const confirming = Boolean(resetToken);
+  $('#resetTitle').textContent = confirming ? 'Choose a new password' : 'Reset your password';
+  $('#resetDescription').textContent = confirming
+    ? 'Use a new password with at least 8 characters. Your other signed-in sessions will be closed for security.'
+    : 'Enter your account email. If it is registered, we will send a secure reset link.';
+  $('#resetEmailField').hidden = confirming;
+  $('#resetPasswordField').hidden = !confirming;
+  $('#resetConfirmField').hidden = !confirming;
+  $('#resetPassword').required = confirming;
+  $('#resetConfirmPassword').required = confirming;
+  $('#resetSubmit').textContent = confirming ? 'Update password' : 'Send reset link';
+  $('#resetMessage').textContent = '';
+  $('#resetDialog').showModal();
+  (confirming ? $('#resetPassword') : $('#resetEmail')).focus();
+}
+
+async function submitPasswordReset(event) {
+  event.preventDefault();
+  const button = $('#resetSubmit');
+  const message = $('#resetMessage');
+  button.disabled = true;
+  try {
+    if (!resetToken) {
+      const result = await api('/api/auth/password-reset/request', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: $('#resetEmail').value }) });
+      message.textContent = result.message;
+      return;
+    }
+    const password = $('#resetPassword').value;
+    if (password !== $('#resetConfirmPassword').value) throw new Error('The two passwords do not match.');
+    const result = await api('/api/auth/password-reset/confirm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: resetToken, password }) });
+    renderAccount(result.user);
+    $('#resetDialog').close();
+    resetToken = '';
+    history.replaceState({}, '', `${location.pathname}${location.hash}`);
+    await loadSavedCities();
+    showMessage('Password updated. You are signed in securely.');
+  } catch (error) { message.textContent = error.message; }
+  finally { button.disabled = false; }
 }
 
 async function submitAuth(event) {
@@ -1276,13 +1316,24 @@ const sectionCopy = {
 };
 function featureLang(section){return $(`#${section}Language`)?.value==='hi'?'hi':'en';}
 function txt(id,value){const el=$(`#${id}`);if(el)el.textContent=value;}
+function syncGlobalLanguage(language) {
+  const selected = language === 'hi' ? 'hi' : 'en';
+  for (const id of [...sectionLanguages.map(section => `#${section}Language`), '#farmLanguage', '#cropAdvisorLanguage', '#assistantLanguage']) {
+    const control = $(id);
+    if (!control) continue;
+    control.value = selected;
+    control.dispatchEvent(new Event('change'));
+  }
+  try { localStorage.setItem('mausam-global-language', selected); } catch { /* Language still applies for this visit. */ }
+}
+
 function initFeatureLanguages(){sectionLanguages.forEach(section=>{const control=$(`#${section}Language`);if(!control)return;try{const saved=localStorage.getItem(`mausam-${section}-language`);if(saved==='hi'||saved==='en')control.value=saved;}catch{} control.addEventListener('change',()=>{try{localStorage.setItem(`mausam-${section}-language`,control.value);}catch{};applySectionLanguage(section);});applySectionLanguage(section);});}
 function applySectionLanguage(section){
   const l=featureLang(section),c=sectionCopy[section][l];
   if(section==='health'){for(const [id,key] of Object.entries({healthKicker:'kicker',healthTitle:'title',heatLabel:'heat',uvLabel:'uv',humidityLabel:'humidity',humidityCaption:'humidityCaption',aqiLabel:'aqi',healthFootnote:'foot'}))txt(id,c[key]); if(weatherData)renderHealthIndex(); if(currentPlace)loadAirQuality(currentPlace);}
   if(section==='awareness'){for(const [id,key] of Object.entries({awarenessKicker:'kicker',awarenessTitle:'title',awarenessHowTitle:'how',awarenessHowText:'howText',awarenessGood:'good',awarenessMid:'mid',awarenessLow:'low'}))txt(id,c[key]);if(weatherData)renderActivityTip();}
   if(section==='planner'){for(const [id,key] of Object.entries({plannerKicker:'kicker',plannerTitle:'title',plannerSubtitle:'subtitle',plannerPlaceLabel:'placeLabel',plannerActivityLabel:'activityLabel',plannerSummaryLabel:'summaryLabel',plannerFootnote:'foot'}))txt(id,c[key]);const select=$('#plannerActivity');[...select.options].forEach((o,i)=>o.textContent=c.activities[i]);if(!weatherData){txt('plannerPlace',c.noPlace);txt('plannerBestDate',c.initialDate);txt('plannerBestReason',c.initialReason);$('#plannerWindows').innerHTML=`<p>${c.initialWindows}</p>`;}else renderPlanner();}
-  if(section==='alerts'){for(const [id,key] of Object.entries({alertsKicker:'kicker',alertsTitle:'title',alertsIntro:'intro',alertStatusTime:'statusTime',alertsPlaceLabel:'placeLabel',alertsPlaceTag:'placeTag',alertsWhat:'what',alertsSchedule:'schedule',alertsSignals:'signals',alertRainTitle:'rain',alertStormTitle:'storm',alertStormRule:'stormRule',alertWindTitle:'wind',alertWindRule:'windRule',alertHeatTitle:'heat',alertHeatRule:'heatRule',alertRainSensitivity:'sensitivity',alertRainSensitivityHint:'sensitivityHint',alertThresholdNote:'thresholdNote',alertHistoryTitle:'history',alertDisclaimer:'disclaimer'}))txt(id,c[key]);$('#btnAlertsLabel').textContent=alertSaved?c.disable:c.enable;updateAlertThresholdLabel();updateAlertPlace();loadAlertHistory();if(!alertSaved)txt('alertStatus',c.setup);}
+  if(section==='alerts'){for(const [id,key] of Object.entries({alertsKicker:'kicker',alertsTitle:'title',alertsIntro:'intro',alertStatusTime:'statusTime',alertsPlaceLabel:'placeLabel',alertsPlaceTag:'placeTag',alertsWhat:'what',alertsSchedule:'schedule',alertsSignals:'signals',alertRainTitle:'rain',alertStormTitle:'storm',alertStormRule:'stormRule',alertWindTitle:'wind',alertWindRule:'windRule',alertHeatTitle:'heat',alertHeatRule:'heatRule',alertRainSensitivity:'sensitivity',alertRainSensitivityHint:'sensitivityHint',alertThresholdNote:'thresholdNote',alertHistoryTitle:'history',alertDisclaimer:'disclaimer'}))txt(id,c[key]);txt('alertFogTitle',l==='hi'?'घना कोहरा':'Dense fog');txt('alertFogRule',l==='hi'?'पूर्वानुमान में कोहरा':'Forecast fog conditions');txt('alertColdTitle',l==='hi'?'शीत लहर':'Cold wave');txt('alertColdRule',l==='hi'?'तापमान ≤ 4°C':'Temperature ≤ 4°C');txt('alertsSignals',l==='hi'?'6 संकेत':'6 signals');$('#btnAlertsLabel').textContent=alertSaved?c.disable:c.enable;updateAlertThresholdLabel();updateAlertPlace();loadAlertHistory();if(!alertSaved)txt('alertStatus',c.setup);}
   if(section==='radar'){for(const [id,key] of Object.entries({radarKicker:'kicker',radarTitle:'title',btnRadarRefresh:'refresh',radarFootnote:'foot'}))txt(id,c[key]);if(!radarTimer)txt('btnRadarPlay',c.play);else txt('btnRadarPlay',c.pause);if(!radarFrames.length)txt('radarTime',c.loading);}
   if(section==='history'){for(const [id,key] of Object.entries({historyKicker:'kicker',historyTitle:'title'}))txt(id,c[key]);const select=$('#historyRange');[...select.options].forEach((o,i)=>o.textContent=c.range[i]);if(historyData)renderHistorySummary();else txt('historySummary',c.initial);txt('historySource',l==='hi'?'यह ऐतिहासिक मॉडल डेटा है; नया डेटा लगभग 5 दिन देर से आ सकता है।':'Model-based reanalysis can be delayed by several days.');}
 }
@@ -1411,22 +1462,23 @@ $('#alertThreshold').addEventListener('change', () => {
   if (alertSaved && pushSubscription) saveAlertSettings();
 });
 initFeatureLanguages();
+try {
+  const savedGlobalLanguage = localStorage.getItem('mausam-global-language');
+  if (savedGlobalLanguage === 'hi' || savedGlobalLanguage === 'en') $('#globalLanguage').value = savedGlobalLanguage;
+} catch { /* Use the default interface language. */ }
+$('#globalLanguage').addEventListener('change', event => syncGlobalLanguage(event.target.value));
+syncGlobalLanguage($('#globalLanguage').value);
 $('#btnRadarRefresh').addEventListener('click', loadRadar);
 $('#radarFrame').addEventListener('input', event => showRadarFrame(Number(event.target.value)));
 $('#btnRadarPlay').addEventListener('click', toggleRadarPlay);
 $('#btnAuth').addEventListener('click', () => { setAuthMode('login'); $('#authDialog').showModal(); $('#authEmail').focus(); });
 $('#authClose').addEventListener('click', () => $('#authDialog').close());
 $('#authMode').addEventListener('click', () => setAuthMode(authMode === 'login' ? 'register' : 'login'));
-$('#btnPasswordVisibility').addEventListener('click', () => {
-  const input = $('#authPassword');
-  const showing = input.type === 'text';
-  input.type = showing ? 'password' : 'text';
-  $('#btnPasswordVisibility').textContent = showing ? 'Show' : 'Hide';
-  $('#btnPasswordVisibility').setAttribute('aria-label', showing ? 'Show password' : 'Hide password');
-  $('#btnPasswordVisibility').setAttribute('aria-pressed', String(!showing));
-  input.focus();
-});
 $('#authForm').addEventListener('submit', submitAuth);
+$('#authForgot').addEventListener('click', () => { $('#authDialog').close(); openPasswordReset(); });
+$('#resetClose').addEventListener('click', () => $('#resetDialog').close());
+$('#resetBack').addEventListener('click', () => { $('#resetDialog').close(); setAuthMode('login'); $('#authDialog').showModal(); });
+$('#resetForm').addEventListener('submit', submitPasswordReset);
 $('#btnAccount').addEventListener('click', openAccountDialog);
 $('#accountClose').addEventListener('click', () => $('#accountDialog').close());
 $('#accountForm').addEventListener('submit', submitAccountUpdate);
@@ -1438,6 +1490,7 @@ initialiseSectionNavigation();
   if (await openBackendIfAvailable()) return;
   await registerAppWorker();
   await loadAccount();
+  if (resetToken) openPasswordReset(resetToken);
   setupPush();
   loadRadar();
   const places = await loadSavedCities();

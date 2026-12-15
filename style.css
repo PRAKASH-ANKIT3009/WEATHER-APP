@@ -779,6 +779,8 @@
 .app-nav__link:hover,.app-nav__link:focus-visible { background:#ffffff12;color:#fff;outline:none; }
 .app-nav__link.is-active { background:linear-gradient(100deg,#4e51c9,#5769df);color:#fff;box-shadow:0 4px 13px #252b844d; }
 .unit-control { display:flex;align-items:center;gap:9px;flex:0 0 auto;margin-inline-start:auto;padding:6px 8px 6px 11px;border:1px solid #ffffff24;border-radius:11px;background:#292744;color:#f3f2ff; }
+.global-language-control { display:flex;align-items:center;gap:6px;padding:6px 8px;border:1px solid #ffffff24;border-radius:11px;background:#292744;color:#f3f2ff; }
+.global-language-control select { width:90px;padding:7px 22px 7px 7px;border:1px solid #ffffff20;border-radius:8px;background:#343251;color:#f6f5ff;font-size:11px; }
 .unit-control__label { display:inline-flex;align-items:center;gap:7px;font-size:12px;font-weight:700;white-space:nowrap; }
 .unit-control__label span { color:#cbc7ff;font-size:16px; }
 .unit-control .header__dropdown { width:180px;max-width:none;min-width:0;padding:9px 28px 9px 10px;border:1px solid #ffffff20;border-radius:8px;background-color:#343251;background-image:none;color:#f6f5ff;font-size:12px; }

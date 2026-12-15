@@ -33,6 +33,8 @@ async function fetchHazard(subscription) {
     else if (rainChance >= subscription.rainThreshold && rainMm >= 5) event = { kind: 'rain', title: 'Heavy rain possible', body: `${subscription.placeName}: ${rainChance}% rain chance and about ${rainMm} mm around ${time.slice(11, 16)}.` };
     else if (gust >= 65) event = { kind: 'wind', title: 'Strong wind forecast', body: `${subscription.placeName}: wind gusts may reach ${Math.round(gust)} km/h around ${time.slice(11, 16)}.` };
     else if (temperature >= 40 && humidity >= 40) event = { kind: 'heat', title: 'High heat risk', body: `${subscription.placeName}: very hot and humid conditions are forecast. Avoid strenuous outdoor work.` };
+    else if ([45, 48].includes(weatherCode)) event = { kind: 'fog', title: 'Dense fog risk', body: `${subscription.placeName}: fog conditions are forecast around ${time.slice(11, 16)}. Travel carefully and allow extra time.` };
+    else if (temperature <= 4) event = { kind: 'cold', title: 'Cold wave risk', body: `${subscription.placeName}: temperatures may fall to around ${Math.round(temperature)}°C near ${time.slice(11, 16)}. Protect people, animals and sensitive crops.` };
     if (event) return { ...event, key: `${event.kind}:${time}` };
   }
   return null;

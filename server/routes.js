@@ -1,12 +1,13 @@
 import { Router } from 'express';
 import mongoose from 'mongoose';
-import { timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import SavedPlace from './models/SavedPlace.js';
 import AlertSubscription from './models/AlertSubscription.js';
 import User from './models/User.js';
 import { createSession, destroySession, hashPassword, requireAuth, verifyPassword } from './auth.js';
 import { getWeatherForecast } from './weatherProvider.js';
 import { dispatchAlerts } from './alertService.js';
+import { sendPasswordResetEmail } from './mailer.js';
 
 const router = Router();
 const mandiPriceCache = new Map();
@@ -211,6 +212,41 @@ router.post('/auth/login', async (req, res) => {
   if (!email || !password || email.length > 254 || password.length > 128) return res.status(400).json({ error: 'Enter your email and password.' });
   const user = await User.findOne({ email }).select('+passwordHash');
   if (!user || !(await verifyPassword(password, user.passwordHash))) return res.status(401).json({ error: 'Email or password is incorrect.' });
+  await createSession(user._id, res);
+  res.set('Cache-Control', 'private, no-store').json({ user: { id: user.id, email: user.email } });
+});
+
+router.post('/auth/password-reset/request', async (req, res) => {
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  // Always return the same result, so this endpoint cannot reveal registered emails.
+  const accepted = { message: 'If an account exists for this email, a password-reset link has been sent.' };
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) return res.status(202).json(accepted);
+  const user = await User.findOne({ email }).select('+passwordResetTokenHash');
+  if (!user) return res.status(202).json(accepted);
+  const token = randomBytes(32).toString('base64url');
+  user.passwordResetTokenHash = createHash('sha256').update(token).digest('hex');
+  user.passwordResetExpiresAt = new Date(Date.now() + 20 * 60 * 1000);
+  await user.save();
+  const origin = String(process.env.APP_BASE_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
+  const resetUrl = `${origin}/?reset=${encodeURIComponent(token)}`;
+  try { await sendPasswordResetEmail({ to: user.email, resetUrl }); }
+  catch (error) { console.error(`[auth] Password-reset email could not be sent: ${error.message}`); }
+  res.status(202).json(accepted);
+});
+
+router.post('/auth/password-reset/confirm', async (req, res) => {
+  const token = String(req.body?.token || '');
+  const password = String(req.body?.password || '');
+  if (token.length < 20 || token.length > 200) return res.status(400).json({ error: 'This reset link is invalid or has expired.' });
+  if (password.length < 8 || password.length > 128) return res.status(400).json({ error: 'Use a password between 8 and 128 characters.' });
+  const tokenHash = createHash('sha256').update(token).digest('hex');
+  const user = await User.findOne({ passwordResetTokenHash: tokenHash, passwordResetExpiresAt: { $gt: new Date() } }).select('+passwordHash +passwordResetTokenHash');
+  if (!user) return res.status(400).json({ error: 'This reset link is invalid or has expired. Request a new one.' });
+  user.passwordHash = await hashPassword(password);
+  user.passwordResetTokenHash = undefined;
+  user.passwordResetExpiresAt = undefined;
+  await user.save();
+  await mongoose.model('AuthSession').deleteMany({ user: user._id });
   await createSession(user._id, res);
   res.set('Cache-Control', 'private, no-store').json({ user: { id: user.id, email: user.email } });
 });

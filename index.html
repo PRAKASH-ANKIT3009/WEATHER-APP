@@ -12,7 +12,7 @@
 
   <link rel="icon" type="image/png" sizes="32x32" href="./assets/images/favicon-32x32.png">
 
-  <title>Mausam Dost | Weather app</title>
+  <title>Mausam Saathi | Weather app</title>
   <link rel="stylesheet" href="/style.css">
   <script>
     // The app needs its Node API. Opening index.html or VS Code Live Server
@@ -43,6 +43,11 @@
           <option value="F">Fahrenheit (°F)</option>
         </select>
       </label>
+      <label class="global-language-control" for="globalLanguage">
+        <span aria-hidden="true">🌐</span>
+        <span class="visually-hidden">App language</span>
+        <select id="globalLanguage" aria-label="App language"><option value="en">English</option><option value="hi">हिन्दी</option></select>
+      </label>
       <button id="btnInstall" class="small-button" type="button" hidden>Install app</button>
       <div class="auth-controls">
         <span id="authStatus" class="auth-status">Checking account…</span>
@@ -64,16 +69,32 @@
     <form id="authForm" class="auth-form">
       <button id="authClose" class="auth-close" type="button" aria-label="Close">×</button>
       <div class="auth-brand" aria-hidden="true">☀</div>
-      <p class="feature-kicker auth-kicker">MAUSAM DOST ACCOUNT</p>
+      <p class="feature-kicker auth-kicker">MAUSAM SAATHI ACCOUNT</p>
       <h2 id="authTitle">Sign in</h2>
       <p id="authDescription" class="auth-description">Sign in to sync saved places and weather alerts securely across your devices.</p>
       <ul class="auth-benefits" aria-label="Account benefits"><li>☁ Saved places synced securely</li><li>◉ Personal weather-watch alerts</li></ul>
       <label class="auth-field">Email address<input id="authEmail" name="email" type="email" autocomplete="email" inputmode="email" maxlength="254" placeholder="you@example.com" required></label>
-      <label class="auth-field">Password<span class="password-field"><input id="authPassword" name="password" type="password" autocomplete="current-password" minlength="8" maxlength="128" placeholder="Enter your password" required><button id="btnPasswordVisibility" class="password-visibility" type="button" aria-label="Show password" aria-pressed="false">Show</button></span></label>
+      <label class="auth-field">Password<input id="authPassword" name="password" type="password" autocomplete="current-password" minlength="8" maxlength="128" placeholder="Enter your password" required></label>
       <p id="authMessage" class="auth-message" role="status" aria-live="polite"></p>
       <button id="authSubmit" class="feature-button" type="submit">Sign in</button>
-      <button id="authMode" class="auth-mode" type="button">New here? Create an account</button>
-      <p class="auth-support">Using a new Google/Gmail address? Sign in with your existing app account first, then update it from <strong>Account</strong>.</p>
+      <div class="auth-actions"><button id="authForgot" class="auth-mode" type="button">Forgot password?</button><button id="authMode" class="auth-mode" type="button">New here? Create an account</button></div>
+      <p class="auth-support">Use your Mausam Saathi email and password. Once signed in, use <strong>Account</strong> to update your email.</p>
+    </form>
+  </dialog>
+
+  <dialog id="resetDialog" class="auth-dialog" aria-labelledby="resetTitle">
+    <form id="resetForm" class="auth-form">
+      <button id="resetClose" class="auth-close" type="button" aria-label="Close password reset">×</button>
+      <div class="auth-brand" aria-hidden="true">✦</div>
+      <p class="feature-kicker auth-kicker">MAUSAM SAATHI ACCOUNT</p>
+      <h2 id="resetTitle">Reset your password</h2>
+      <p id="resetDescription" class="auth-description">Enter your account email. If it is registered, we will send a secure reset link.</p>
+      <label id="resetEmailField" class="auth-field">Email address<input id="resetEmail" type="email" autocomplete="email" inputmode="email" maxlength="254" required></label>
+      <label id="resetPasswordField" class="auth-field" hidden>New password<input id="resetPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128"></label>
+      <label id="resetConfirmField" class="auth-field" hidden>Confirm new password<input id="resetConfirmPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128"></label>
+      <p id="resetMessage" class="auth-message" role="status" aria-live="polite"></p>
+      <button id="resetSubmit" class="feature-button" type="submit">Send reset link</button>
+      <button id="resetBack" class="auth-mode" type="button">Back to sign in</button>
     </form>
   </dialog>
 
@@ -300,12 +321,14 @@
         <div class="alerts-card__topline"><div><p id="alertsKicker" class="feature-kicker">PERSONALIZED WEATHER WATCH</p><h2 id="alertsTitle">Your weather watch</h2><p id="alertsIntro" class="alerts-card__intro">A quiet lookout for the weather risks that matter at your selected place.</p></div><label class="section-language-picker alerts-language"><span class="visually-hidden">Alert language</span><select id="alertsLanguage" aria-label="Alert language"><option value="en">English</option><option value="hi">हिन्दी</option></select></label><span class="alerts-card__emblem" aria-hidden="true">✳</span></div>
         <div class="alerts-card__status" id="alertVisualStatus" data-state="setup"><i></i><span id="alertVisualStatusText">Sign in to enable alerts</span><b id="alertStatusTime">SCHEDULED · NEXT 8 HOURS</b></div>
         <div class="alerts-card__place"><span class="alerts-card__place-icon" aria-hidden="true">⌖</span><div><small id="alertsPlaceLabel">WATCHING LOCATION</small><strong class="alert-place" id="alertPlace">Select a location first.</strong></div><span id="alertsPlaceTag" class="alerts-card__place-tag">ACCOUNT + BROWSER</span></div>
-        <div class="alerts-card__section-heading"><div><small id="alertsWhat">WHAT WE WATCH</small><span id="alertsSchedule">Scheduled checks about every 10 minutes</span></div><span id="alertsSignals">4 signals</span></div>
+        <div class="alerts-card__section-heading"><div><small id="alertsWhat">WHAT WE WATCH</small><span id="alertsSchedule">Scheduled checks about every 10 minutes</span></div><span id="alertsSignals">6 signals</span></div>
         <div class="alerts-signal-grid" aria-label="Weather signals monitored">
           <div class="alerts-signal alerts-signal--rain"><span>☂</span><div><strong id="alertRainTitle">Heavy rain</strong><small id="alertRainRule">75% chance + 5 mm</small></div><b>01</b></div>
           <div class="alerts-signal alerts-signal--storm"><span>ϟ</span><div><strong id="alertStormTitle">Thunderstorm</strong><small id="alertStormRule">Storm probability ≥ 55%</small></div><b>02</b></div>
           <div class="alerts-signal alerts-signal--wind"><span>↗</span><div><strong id="alertWindTitle">Strong gusts</strong><small id="alertWindRule">Wind gusts ≥ 65 km/h</small></div><b>03</b></div>
           <div class="alerts-signal alerts-signal--heat"><span>☀</span><div><strong id="alertHeatTitle">High heat</strong><small id="alertHeatRule">40°C + humidity ≥ 40%</small></div><b>04</b></div>
+          <div class="alerts-signal alerts-signal--fog"><span>≋</span><div><strong id="alertFogTitle">Dense fog</strong><small id="alertFogRule">Forecast fog conditions</small></div><b>05</b></div>
+          <div class="alerts-signal alerts-signal--cold"><span>❄</span><div><strong id="alertColdTitle">Cold wave</strong><small id="alertColdRule">Temperature ≤ 4°C</small></div><b>06</b></div>
         </div>
         <div class="alerts-card__controls"><label class="alert-threshold" for="alertThreshold"><span><strong id="alertRainSensitivity">Rain sensitivity</strong><small id="alertRainSensitivityHint">Send a rain alert from this chance</small></span><select id="alertThreshold"><option value="60">60%</option><option value="75" selected>75%</option><option value="90">90%</option></select></label><p id="alertThresholdNote" class="alerts-card__threshold-note">A lower threshold catches more rain events. Storm, wind and heat rules stay on.</p></div>
         <button id="btnAlerts" class="alerts-card__button feature-button" type="button" disabled><span class="alerts-button-icon">◉</span><span id="btnAlertsLabel">Enable weather watch</span><b>→</b></button>
