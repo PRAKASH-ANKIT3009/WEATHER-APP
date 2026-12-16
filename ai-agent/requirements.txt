@@ -4,8 +4,4 @@ pydantic
 httpx
 python-dotenv
 groq
-fastmcp
-langgraph
-langchain-core
-scikit-learn
-numpy
+edge-tts

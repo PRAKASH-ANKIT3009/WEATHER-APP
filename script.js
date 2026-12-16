@@ -1486,19 +1486,25 @@ $('#btnLogout').addEventListener('click', logout);
 window.addEventListener('resize', drawHistoryChart);
 initialiseSectionNavigation();
 
-async function askKisanCopilot() {
+let copilotChatHistory = [];
+let currentCopilotAudio = null;
+
+async function askKisanCopilot(overrideQuery = null) {
   const inputEl = $('#aiCopilotInput');
   const outputEl = $('#aiCopilotResponse');
+  const suggEl = $('#aiCopilotSuggestions');
   const btnEl = $('#aiCopilotBtn');
   if (!inputEl || !outputEl || !btnEl) return;
 
-  const query = inputEl.value.trim();
+  const query = (overrideQuery || inputEl.value).trim();
   if (!query) return;
+  if (overrideQuery) inputEl.value = overrideQuery;
 
   let savedPlace = null;
   try { savedPlace = JSON.parse(localStorage.getItem('mausam-last-place') || 'null'); } catch { /* ignore */ }
 
   btnEl.disabled = true;
+  if (suggEl) suggEl.innerHTML = '';
   outputEl.textContent = '⏳ AI एजेंट लाइव मौसम, मंडी ML मॉडल और ICAR गाइड चेक कर रहा है...';
 
   try {
@@ -1513,25 +1519,42 @@ async function askKisanCopilot() {
         soil: $('#soilSelect')?.value || 'Loam',
         language: $('#globalLanguage')?.value || 'hi',
         lat: Number(savedPlace?.latitude) || 25.59,
-        lon: Number(savedPlace?.longitude) || 85.13
+        lon: Number(savedPlace?.longitude) || 85.13,
+        history: copilotChatHistory
       })
     });
     const data = await res.json();
-    outputEl.textContent = data.answer || data.error || '⚠️ कोई जवाब नहीं मिला।';
+    const answerText = data.answer || data.error || '⚠️ कोई जवाब नहीं मिला।';
+    outputEl.textContent = answerText;
+
+    copilotChatHistory.push({ role: 'user', text: query });
+    copilotChatHistory.push({ role: 'assistant', text: answerText });
+    if (copilotChatHistory.length > 6) copilotChatHistory = copilotChatHistory.slice(-6);
+
+    if (suggEl && Array.isArray(data.suggestions)) {
+      suggEl.innerHTML = '';
+      data.suggestions.forEach(sug => {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.textContent = `💡 ${sug}`;
+        chip.style.cssText = 'padding: 0.45rem 0.8rem; border-radius: 999px; font-size: 0.82rem; cursor: pointer; background: rgba(56, 189, 248, 0.14); color: inherit; border: 1px solid rgba(56, 189, 248, 0.4); text-align: left;';
+        chip.addEventListener('click', () => askKisanCopilot(sug));
+        suggEl.appendChild(chip);
+      });
+    }
   } catch {
-    outputEl.textContent = '⚠️ AI सर्वर से संपर्क नहीं हो पाया। सुनिश्चित करें कि Python और Node सर्वर चल रहे हैं।';
+    outputEl.textContent = '⚠️ AI सर्वर से संपर्क नहीं हो पाया। कृपया दोबारा प्रयास करें।';
   } finally {
     btnEl.disabled = false;
   }
 }
 
-$('#aiCopilotBtn')?.addEventListener('click', askKisanCopilot);
+$('#aiCopilotBtn')?.addEventListener('click', () => askKisanCopilot());
 $('#aiCopilotInput')?.addEventListener('keydown', event => {
   if (event.key === 'Enter') askKisanCopilot();
 });
 
-
-// 🎤 Voice Input (Speech-to-Text) और 🔊 Voice Output (Text-to-Speech)
+// 🎤 Voice Input (Speech-to-Text)
 $('#aiCopilotMicBtn')?.addEventListener('click', () => {
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   const inputEl = $('#aiCopilotInput');
@@ -1555,14 +1578,40 @@ $('#aiCopilotMicBtn')?.addEventListener('click', () => {
   recognition.start();
 });
 
-$('#aiCopilotListenBtn')?.addEventListener('click', () => {
+// 🔊 High-Quality Neural TTS (Microsoft Swara/Neerja) + Browser Fallback
+$('#aiCopilotListenBtn')?.addEventListener('click', async () => {
   const text = $('#aiCopilotResponse')?.textContent?.trim();
-  if (!text || !('speechSynthesis' in window)) return;
-  window.speechSynthesis.cancel();
-  const utterance = new SpeechSynthesisUtterance(text.replace(/[*#•]/g, ''));
-  utterance.lang = $('#globalLanguage')?.value === 'en' ? 'en-IN' : 'hi-IN';
-  utterance.rate = 0.95;
-  window.speechSynthesis.speak(utterance);
+  const listenBtn = $('#aiCopilotListenBtn');
+  if (!text) return;
+
+  if (currentCopilotAudio) {
+    currentCopilotAudio.pause();
+    currentCopilotAudio = null;
+  }
+  window.speechSynthesis?.cancel();
+
+  listenBtn.textContent = '⏳ आवाज़ लोड हो रही है...';
+  try {
+    const res = await fetch('/api/tts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, language: $('#globalLanguage')?.value || 'hi' })
+    });
+    if (!res.ok) throw new Error('Neural TTS fallback');
+    const blob = await res.blob();
+    const audioUrl = URL.createObjectURL(blob);
+    currentCopilotAudio = new Audio(audioUrl);
+    listenBtn.textContent = '🔊 बोल रहा है...';
+    currentCopilotAudio.onended = () => { listenBtn.textContent = '🔊 सुनें (Listen)'; };
+    await currentCopilotAudio.play();
+  } catch {
+    listenBtn.textContent = '🔊 सुनें (Listen)';
+    if ('speechSynthesis' in window) {
+      const utterance = new SpeechSynthesisUtterance(text.replace(/[*#•]/g, ''));
+      utterance.lang = $('#globalLanguage')?.value === 'en' ? 'en-IN' : 'hi-IN';
+      window.speechSynthesis.speak(utterance);
+    }
+  }
 });
 
 

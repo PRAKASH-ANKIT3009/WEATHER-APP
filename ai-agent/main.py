@@ -1,9 +1,13 @@
 import os
+import io
+import json
 from datetime import datetime
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from groq import Groq
+import edge_tts
 from dotenv import load_dotenv
 
 from mcp_tools import mcp
@@ -106,35 +110,48 @@ def get_available_chat_models(client: Groq) -> list:
             return 3
         return sorted(all_ids, key=rank)
     except Exception:
-        return ["meta-llama/llama-4-scout-17b-16e-instruct", "qwen/qwen3-32b"]
+        return ["meta-llama/llama-4-scout-17b-16e-instruct"]
 
 def synthesize_node(state: dict) -> dict:
     api_key = os.getenv("GROQ_API_KEY", "").strip()
     if not api_key:
-        return {**state, "final_answer": "⚠️ .env फाइल में GROQ_API_KEY नहीं मिली।"}
+        return {**state, "final_answer": "⚠️ .env फाइल में GROQ_API_KEY नहीं मिली।", "suggestions": []}
     groq_client = Groq(api_key=api_key)
     models = get_available_chat_models(groq_client)
     ml = state["ml_price_data"]
     today_str = datetime.now().strftime("%d %B %Y")
 
+    history_text = ""
+    for msg in state.get("history", [])[-4:]:
+        role_label = "किसान" if msg.get("role") == "user" else "AI सलाहकार"
+        history_text += f"{role_label}: {msg.get('text', '')}\n"
+
     system_msg = (
         "आप भारत के किसानों के लिए एक अनुभवी कृषि वैज्ञानिक और मौसम सलाहकार (Mausam Saathi AI Kisan Co-Pilot) हैं। "
-        "किसान के पूछे गए सटीक प्रश्न का सीधा, व्यावहारिक और वैज्ञानिक उत्तर सरल हिंदी में दें। "
-        "किसी भी शब्द या वाक्य को दोहराएं नहीं।"
+        "यदि किसान पिछले जवाब से जुड़ा कोई फॉलो-अप या स्पष्टीकरण (clarification) पूछता है, तो पिछली बातचीत के आधार पर सरल भाषा में समझाएं। "
+        "हमेशा वैध JSON ऑब्जेक्ट में ही उत्तर दें जिसमें दो keys हों: 'answer' (पूरा स्पष्ट हिंदी/अंग्रेजी उत्तर) और 'suggestions' (किसान के पूछने लायक 3 छोटे अगले संभावित प्रश्न)।"
     )
     user_msg = f"""
 आज की तारीख: {today_str}
-किसान का प्रश्न: "{state['query']}"
-पहचाना गया स्थान: {state['location']}, {state['state']} | फसल: {state['crop']} | मिट्टी: {state['soil']}
+पिछली बातचीत (Memory):
+{history_text if history_text else "कोई पिछली बातचीत नहीं।"}
+
+किसान का नया प्रश्न: "{state['query']}"
+स्थान: {state['location']}, {state['state']} | फसल: {state['crop']} | मिट्टी: {state['soil']}
 लाइव मौसम डेटा: {state['weather_summary']}
 मंडी भाव (ML मॉडल): वर्तमान भाव ₹{ml['current_price']}/क्विंटल, 7-दिन अनुमान ₹{ml['day_7_predicted_price']}/क्विंटल ({ml['advice']})
 ICAR/KVK सलाह: {state['rag_context']}
 
-निर्देश:
-- सबसे पहले किसान के मुख्य सवाल (जैसे बुवाई का सही समय/महीना, रोग, सिंचाई या भाव) का सीधा और सटीक जवाब दें।
-- उसके बाद वर्तमान मौसम ({state['location']}) और मिट्टी के अनुसार 2 छोटे व्यावहारिक सुझाव दें।
+कृपया केवल इस JSON फॉर्मेट में उत्तर दें:
+{{
+  "answer": "यहाँ किसान के सवाल का पूरा, स्पष्ट और व्यावहारिक उत्तर लिखें...",
+  "suggestions": [
+    "अगला संभावित सवाल 1?",
+    "अगला संभावित सवाल 2?",
+    "अगला संभावित सवाल 3?"
+  ]
+}}
 """
-    last_err = ""
     for model_id in models[:5]:
         try:
             chat = groq_client.chat.completions.create(
@@ -143,17 +160,19 @@ ICAR/KVK सलाह: {state['rag_context']}
                     {"role": "system", "content": system_msg},
                     {"role": "user", "content": user_msg}
                 ],
+                response_format={"type": "json_object"},
                 temperature=0.25,
-                frequency_penalty=0.5,
                 max_tokens=1500
             )
-            ans = chat.choices[0].message.content.strip()
+            raw = chat.choices[0].message.content.strip()
+            parsed = json.loads(raw)
+            ans = parsed.get("answer", "").strip()
+            suggs = parsed.get("suggestions", [])[:3]
             if ans:
-                return {**state, "final_answer": ans}
-        except Exception as e:
-            last_err = str(e)
+                return {**state, "final_answer": ans, "suggestions": suggs}
+        except Exception:
             continue
-    return {**state, "final_answer": f"⚠️ उपलब्ध Groq मॉडल्स ({models}): {last_err}"}
+    return {**state, "final_answer": "⚠️ कृपया दोबारा प्रयास करें।", "suggestions": []}
 
 class CopilotRequest(BaseModel):
     query: str
@@ -164,6 +183,11 @@ class CopilotRequest(BaseModel):
     language: str = "hi"
     lat: float = 25.59
     lon: float = 85.13
+    history: list = []
+
+class TTSRequest(BaseModel):
+    text: str
+    language: str = "hi"
 
 @app.post("/api/kisan-copilot")
 async def run_copilot(req: CopilotRequest):
@@ -174,7 +198,20 @@ async def run_copilot(req: CopilotRequest):
         state = synthesize_node(state)
         return {
             "answer": state["final_answer"],
+            "suggestions": state.get("suggestions", []),
             "ml_forecast": state["ml_price_data"]
         }
     except Exception as e:
-        return {"answer": f"⚠️ AI Agent Error: {str(e)}"}
+        return {"answer": f"⚠️ AI Agent Error: {str(e)}", "suggestions": []}
+
+@app.post("/api/tts")
+async def generate_natural_tts(req: TTSRequest):
+    clean_text = req.text.replace("*", "").replace("#", "").replace("•", "").strip()[:1500]
+    voice = "en-IN-NeerjaNeural" if req.language == "en" else "hi-IN-SwaraNeural"
+    communicate = edge_tts.Communicate(clean_text, voice, rate="+0%")
+    audio_stream = io.BytesIO()
+    async for chunk in communicate.stream():
+        if chunk["type"] == "audio":
+            audio_stream.write(chunk["data"])
+    audio_stream.seek(0)
+    return StreamingResponse(audio_stream, media_type="audio/mpeg")

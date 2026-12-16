@@ -34,6 +34,23 @@ app.post('/api/kisan-copilot', async (req, res) => {
   }
 });
 
+app.post('/api/tts', async (req, res) => {
+  try {
+    const aiUrl = process.env.AI_AGENT_URL || 'http://127.0.0.1:8000';
+    const response = await fetch(`${aiUrl}/api/tts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(req.body)
+    });
+    if (!response.ok) throw new Error('TTS failed');
+    res.setHeader('Content-Type', 'audio/mpeg');
+    const buffer = Buffer.from(await response.arrayBuffer());
+    res.send(buffer);
+  } catch (error) {
+    res.status(500).json({ error: 'Natural TTS unavailable' });
+  }
+});
+
 
 app.use('/api', apiRoutes);
 app.use('/api', (_req, res) => res.status(404).json({ error: 'API route not found.' }));
