@@ -354,23 +354,38 @@
             </article>
 
       <!-- 👇 यहाँ नया AI Kisan & Climate Co-Pilot कार्ड जोड़ें -->
-      <article class="feature-card ai-copilot-card block" style="border: 1px solid rgba(56, 189, 248, 0.45);">
+            <article class="feature-card ai-copilot-card block" style="border: 1px solid rgba(56, 189, 248, 0.45);">
         <div class="feature-heading">
           <div>
             <p class="feature-kicker">AGENTIC AI · ML + MCP + ICAR RAG</p>
             <h2>🤖 AI Kisan & Climate Co-Pilot</h2>
           </div>
+          <button
+            id="aiCopilotListenBtn"
+            type="button"
+            style="padding: 0.45rem 0.85rem; border-radius: 8px; cursor: pointer; background: rgba(56, 189, 248, 0.2); color: inherit; border: 1px solid rgba(56, 189, 248, 0.5); font-size: 0.85rem;"
+          >
+            🔊 सुनें (Listen)
+          </button>
         </div>
         <p class="feature-footnote" style="margin-bottom: 0.75rem;">
-          मौसम, मिट्टी, फसल रोग या अगले 7 दिनों के मंडी भाव के बारे में सीधा सवाल पूछें:
+          मौसम, मिट्टी, फसल रोग या अगले 7 दिनों के मंडी भाव के बारे में बोलकर या लिखकर सवाल पूछें:
         </p>
         <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
           <input
             type="text"
             id="aiCopilotInput"
-            placeholder="उदा: मेरे पास 50 क्विंटल मक्का है, आज सिंचाई करूं या मंडी ले जाऊं?"
-            style="flex: 1; min-width: 220px; padding: 0.65rem 0.85rem; border-radius: 10px; border: 1px solid rgba(255,255,255,0.18); background: rgba(15, 23, 42, 0.6); color: inherit;"
+            placeholder="उदा: पटना में आलू कब रोप सकते हैं और आज सिंचाई करें या नहीं?"
+            style="flex: 1; min-width: 210px; padding: 0.65rem 0.85rem; border-radius: 10px; border: 1px solid rgba(255,255,255,0.18); background: rgba(15, 23, 42, 0.6); color: inherit;"
           />
+          <button
+            id="aiCopilotMicBtn"
+            type="button"
+            title="बोलकर सवाल पूछें"
+            style="padding: 0.65rem 0.95rem; border-radius: 10px; font-weight: 600; cursor: pointer; background: #0f766e; color: #fff; border: none;"
+          >
+            🎤 बोलें
+          </button>
           <button
             id="aiCopilotBtn"
             type="button"
@@ -384,6 +399,7 @@
           style="margin-top: 1rem; white-space: pre-line; line-height: 1.65; font-size: 0.95rem;"
         ></div>
       </article>
+
 
     </section>
   </main>

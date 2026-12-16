@@ -1531,6 +1531,41 @@ $('#aiCopilotInput')?.addEventListener('keydown', event => {
 });
 
 
+// 🎤 Voice Input (Speech-to-Text) और 🔊 Voice Output (Text-to-Speech)
+$('#aiCopilotMicBtn')?.addEventListener('click', () => {
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const inputEl = $('#aiCopilotInput');
+  const micBtn = $('#aiCopilotMicBtn');
+  if (!SpeechRecognition) {
+    alert('आपका ब्राउज़र Voice Input सपोर्ट नहीं करता। कृपया Chrome का उपयोग करें।');
+    return;
+  }
+  const recognition = new SpeechRecognition();
+  recognition.lang = $('#globalLanguage')?.value === 'en' ? 'en-IN' : 'hi-IN';
+  recognition.interimResults = false;
+
+  micBtn.textContent = '🔴 सुन रहा हूँ...';
+  recognition.onresult = event => {
+    const transcript = event.results[0][0].transcript;
+    if (inputEl) inputEl.value = transcript;
+    askKisanCopilot();
+  };
+  recognition.onerror = () => { micBtn.textContent = '🎤 बोलें'; };
+  recognition.onend = () => { micBtn.textContent = '🎤 बोलें'; };
+  recognition.start();
+});
+
+$('#aiCopilotListenBtn')?.addEventListener('click', () => {
+  const text = $('#aiCopilotResponse')?.textContent?.trim();
+  if (!text || !('speechSynthesis' in window)) return;
+  window.speechSynthesis.cancel();
+  const utterance = new SpeechSynthesisUtterance(text.replace(/[*#•]/g, ''));
+  utterance.lang = $('#globalLanguage')?.value === 'en' ? 'en-IN' : 'hi-IN';
+  utterance.rate = 0.95;
+  window.speechSynthesis.speak(utterance);
+});
+
+
 (async function startApp() {
   if (await openBackendIfAvailable()) return;
   await registerAppWorker();
