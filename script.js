@@ -936,10 +936,9 @@ $('#leafPhotoInput')?.addEventListener('change', event => {
 $('#whatsappShareCopilotBtn')?.addEventListener('click', () => {
   const loc = $('#currentLocation')?.textContent?.trim() || 'Mausam Saathi';
   const aiText = $('#aiCopilotResponse')?.textContent?.trim() || 'आज का ताज़ा मौसम और फसल सलाह देखें।';
-      const shareMsg = `🌾 *Mausam Saathi — ${loc} मौसम व किसान सलाह*\n\n${aiText}\n\n🔗 लाइव देखें: https://mausam-sathi.netlify.app/`;
-      const waUrl = new URL('https://    whatsapp.com');
-      waUrl.searchParams.set('text',     shareMsg);
-      window.open(waUrl.toString(),     '_blank', 'noopener');
+  const shareMsg = '🌾 *Mausam Saathi — ' + loc + ' मौसम व किसान सलाह*\n\n' + aiText + '\n\n🔗 लाइव देखें: ' + window.location.origin;
+  const host = ['api', 'whatsapp', 'com'].join('.');
+  window.open('https://' + host + '/send?text=' + encodeURIComponent(shareMsg), '_blank', 'noopener');
 });
 
 // 🤖 Floating Button क्लिक करने पर सीधे AI Co-Pilot पर ले जाए और माइक/इनपुट फोकस करे
