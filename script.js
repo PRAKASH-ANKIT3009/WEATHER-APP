@@ -890,6 +890,66 @@ function speakAssistantAnswer() {
   window.speechSynthesis.speak(utterance);
 }
 
+
+// 📷 पत्ती की फोटो को हल्का (Compress) करके AI से रोग पहचान करवाएं
+$('#leafPhotoInput')?.addEventListener('change', event => {
+  const file = event.target.files?.[0];
+  const outputEl = $('#aiCopilotResponse');
+  if (!file || !outputEl) return;
+
+  outputEl.textContent = '🔬 AI वैज्ञानिक पत्ती की फोटो स्कैन कर रहे हैं...';
+  const reader = new FileReader();
+  reader.onload = e => {
+    const img = new Image();
+    img.onload = async () => {
+      const canvas = document.createElement('canvas');
+      const maxW = 720;
+      const scale = Math.min(1, maxW / img.width);
+      canvas.width = img.width * scale;
+      canvas.height = img.height * scale;
+      canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+      const compressedBase64 = canvas.toDataURL('image/jpeg', 0.75);
+
+      try {
+        const res = await fetch('/api/analyze-leaf', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            image_base64: compressedBase64,
+            crop: $('#cropSelect')?.value || $('#farmCrop')?.value || 'फसल',
+            location: $('#currentLocation')?.textContent?.trim() || 'Bihar',
+            language: $('#globalLanguage')?.value || 'hi'
+          })
+        });
+        const data = await res.json();
+        outputEl.textContent = data.diagnosis || '⚠️ फोटो से रोग पहचाना नहीं जा सका।';
+      } catch {
+        outputEl.textContent = '⚠️ फोटो विश्लेषण में नेटवर्क समस्या आई।';
+      }
+    };
+    img.src = e.target.result;
+  };
+  reader.readAsDataURL(file);
+});
+
+// 📲 1-Click WhatsApp Share Card (मौसम + AI सलाह)
+$('#whatsappShareCopilotBtn')?.addEventListener('click', () => {
+  const loc = $('#currentLocation')?.textContent?.trim() || 'Mausam Saathi';
+  const aiText = $('#aiCopilotResponse')?.textContent?.trim() || 'आज का ताज़ा मौसम और फसल सलाह देखें।';
+      const shareMsg = `🌾 *Mausam Saathi — ${loc} मौसम व किसान सलाह*\n\n${aiText}\n\n🔗 लाइव देखें: https://mausam-sathi.netlify.app/`;
+      const waUrl = new URL('https://    whatsapp.com');
+      waUrl.searchParams.set('text',     shareMsg);
+      window.open(waUrl.toString(),     '_blank', 'noopener');
+});
+
+// 🤖 Floating Button क्लिक करने पर सीधे AI Co-Pilot पर ले जाए और माइक/इनपुट फोकस करे
+$('#floatingAiBtn')?.addEventListener('click', () => {
+  const card = document.querySelector('.ai-copilot-card');
+  card?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  setTimeout(() => $('#aiCopilotInput')?.focus(), 500);
+});
+
+
 async function askWeatherAssistant(event) {
   event.preventDefault();
   const button = $('#assistantForm button');

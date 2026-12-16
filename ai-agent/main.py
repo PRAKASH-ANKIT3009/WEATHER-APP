@@ -130,6 +130,7 @@ def synthesize_node(state: dict) -> dict:
         "आप भारत के किसानों के लिए एक अनुभवी कृषि वैज्ञानिक और मौसम सलाहकार (Mausam Saathi AI Kisan Co-Pilot) हैं। "
         "यदि किसान पिछले जवाब से जुड़ा कोई फॉलो-अप या स्पष्टीकरण (clarification) पूछता है, तो पिछली बातचीत के आधार पर सरल भाषा में समझाएं। "
         "हमेशा वैध JSON ऑब्जेक्ट में ही उत्तर दें जिसमें दो keys हों: 'answer' (पूरा स्पष्ट हिंदी/अंग्रेजी उत्तर) और 'suggestions' (किसान के पूछने लायक 3 छोटे अगले संभावित प्रश्न)।"
+        "किसान यदि भोजपुरी, मैथिली, अवधी या देसी हिंदी में सवाल पूछे, तो उसे पूरी तरह समझकर आसान और सम्मानजनक हिंदी/स्थानीय लहजे में उत्तर दें।"
     )
     user_msg = f"""
 आज की तारीख: {today_str}
@@ -215,3 +216,43 @@ async def generate_natural_tts(req: TTSRequest):
             audio_stream.write(chunk["data"])
     audio_stream.seek(0)
     return StreamingResponse(audio_stream, media_type="audio/mpeg")
+
+class LeafScanRequest(BaseModel):
+    image_base64: str
+    crop: str = "Unknown"
+    location: str = "Bihar"
+    language: str = "hi"
+
+@app.post("/api/analyze-leaf")
+async def analyze_crop_leaf(req: LeafScanRequest):
+    api_key = os.getenv("GROQ_API_KEY", "").strip()
+    if not api_key:
+        return {"diagnosis": "⚠️ GROQ_API_KEY सेट नहीं है।"}
+    groq_client = Groq(api_key=api_key)
+    
+    prompt = (
+        f"आप एक अनुभवी भारतीय कृषि वैज्ञानिक हैं। यह {req.crop} फसल की पत्ती की फोटो है (स्थान: {req.location})। "
+        f"भाषा '{req.language}' में ठीक 3 छोटे बिंदुओं में बताएं:\n"
+        "1. 🔍 संभावित रोग या पोषक तत्व की कमी:\n"
+        "2. 💊 ICAR/KVK प्रमाणित प्राथमिक उपचार (बिना किसी खतरनाक ब्रांड नाम के):\n"
+        "3. 🛡️ बचाव और सिंचाई सावधानी (अंत में लिखें: नज़दीकी KVK केंद्र से दवा की सही मात्रा पुष्ट करें)।"
+    )
+    try:
+        chat = groq_client.chat.completions.create(
+            model="meta-llama/llama-4-scout-17b-16e-instruct",
+            messages=[
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": prompt},
+                        {"type": "image_url", "image_url": {"url": req.image_base64}}
+                    ]
+                }
+            ],
+            temperature=0.2,
+            max_tokens=800
+        )
+        return {"diagnosis": chat.choices[0].message.content.strip()}
+    except Exception as e:
+        return {"diagnosis": f"⚠️ फोटो विश्लेषण में त्रुटि: {str(e)}"}
+
