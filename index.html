@@ -422,14 +422,47 @@
   </main>
 
   <!-- 2️⃣ यहाँ Floating AI Button जोड़ा गया है (</main> के ठीक नीचे) -->
-  <button
-    id="floatingAiBtn"
-    type="button"
-    title="AI Kisan Co-Pilot से बात करें"
-    style="position: fixed; bottom: 20px; right: 20px; z-index: 999; padding: 0.85rem 1.2rem; border-radius: 999px; background: linear-gradient(135deg, #0284c7, #0d9488); color: #fff; border: none; font-weight: 700; box-shadow: 0 8px 24px rgba(2, 132, 199, 0.45); cursor: pointer;"
-  >
-    🤖 पूछें Kisan AI
+    <style>
+    #floatingAiBtn {
+      position: fixed !important;
+      bottom: 22px !important;
+      right: 22px !important;
+      left: auto !important;
+      width: auto !important;
+      max-width: max-content !important;
+      z-index: 1000 !important;
+      display: inline-flex !important;
+      align-items: center !important;
+      gap: 0.45rem !important;
+      padding: 0.75rem 1.15rem !important;
+      border-radius: 999px !important;
+      background: linear-gradient(135deg, #0284c7, #0d9488) !important;
+      color: #ffffff !important;
+      border: 1px solid rgba(255, 255, 255, 0.25) !important;
+      font-size: 0.92rem !important;
+      font-weight: 700 !important;
+      box-shadow: 0 10px 25px rgba(2, 132, 199, 0.45) !important;
+      cursor: pointer !important;
+      transition: transform 0.2s ease, box-shadow 0.2s ease !important;
+    }
+    #floatingAiBtn:hover {
+      transform: translateY(-2px) !important;
+      box-shadow: 0 14px 30px rgba(2, 132, 199, 0.6) !important;
+    }
+    @media (max-width: 600px) {
+      #floatingAiBtn {
+        bottom: 16px !important;
+        right: 14px !important;
+        padding: 0.65rem 0.95rem !important;
+        font-size: 0.84rem !important;
+      }
+    }
+  </style>
+  <button id="floatingAiBtn" type="button" title="AI Kisan Co-Pilot से बात करें">
+    <span>🤖</span>
+    <span>पूछें Kisan AI</span>
   </button>
+
 
   <!-- Units
 

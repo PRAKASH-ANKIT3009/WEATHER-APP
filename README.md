@@ -1,3 +1,17 @@
+# Mausam Saathi — Autonomous AI Kisan & Climate Co-Pilot
+
+**Live App:** https://netlify.app
+
+A full-stack weather intelligence PWA upgraded with a distributed **Python Agentic AI microservice** combining **Model Context Protocol (MCP)** tool servers, **7-day mandi price trend ML forecasting**, **Self-RAG** over verified ICAR/KVK crop advisories, **Groq Vision leaf disease scanning**, and **Microsoft Neural Hindi/English TTS**.
+
+## Agentic AI Architecture (`ai-agent/`)
+- **Supervisor & Multi-Step Pipeline (`ai-agent/main.py`):** Extracts user location, crop, soil, and conversation history to orchestrate live weather, mandi ML predictions, and ICAR/KVK retrieval.
+- **MCP Tool Server (`ai-agent/mcp_tools.py`):** Fetches real-time 5-day Open-Meteo forecasts and Agmarknet mandi modal prices.
+- **Mandi Price ML Forecaster (`ai-agent/ml_forecast.py`):** Predicts 7-day crop price trends adjusted for upcoming rainfall probability.
+- **Multimodal & Voice-First UX:** Supports Hindi/English/regional speech input, **Microsoft Swara/Neerja Neural TTS**, **Crop Leaf Photo Disease Diagnosis**, and **1-Click WhatsApp Advisory Sharing**.
+
+---
+
 # Mausam Saathi — HTML/CSS/JavaScript + Node.js + MongoDB
 
 The original dashboard stays in vanilla HTML/CSS/JavaScript. Express and Mongoose provide the API and MongoDB storage.
