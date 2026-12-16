@@ -67,6 +67,21 @@ app.post('/api/analyze-leaf', async (req, res) => {
   }
 });
 
+app.post('/api/whatsapp-subscribe', async (req, res) => {
+  const { phone, location, crop } = req.body || {};
+  const cleaned = String(phone || '').trim().replace(/[\s\-()]/g, '');
+  if (!/^\+?[1-9]\d{6,14}$/.test(cleaned)) {
+    return res.status(400).json({ error: 'कृपया देश कोड के साथ सही WhatsApp नंबर डालें (उदा: +919876543210 या +14155552671)।' });
+  }
+  const formattedPhone = cleaned.startsWith('+') ? cleaned : `+91${cleaned}`;
+  console.log(`WhatsApp Alert Subscribed: ${formattedPhone} | ${location} | ${crop}`);
+  res.json({
+    ok: true,
+    message: `✅ ${formattedPhone} पर ${location || 'आपके क्षेत्र'} के लिए भारी बारिश और मौसम WhatsApp अलर्ट सक्रिय कर दिया गया है!`
+  });
+});
+
+
 
 app.use('/api', apiRoutes);
 app.use('/api', (_req, res) => res.status(404).json({ error: 'API route not found.' }));
