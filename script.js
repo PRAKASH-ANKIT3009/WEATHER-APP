@@ -1690,7 +1690,23 @@ $('#aiCopilotListenBtn')?.addEventListener('click', async () => {
       const loadedOfflinePlace = await loadWeather(lastPlace);
       if (loadedOfflinePlace) return;
     }
-    if (await loadPreviouslyPermittedLocation()) return;
+    // नए यूज़र के लिए सीधे GPलोकेशन लें, और मना करने पर Patn(India) लोड करें
+    if ('geolocation' in navigator) {
+      try {
+        const pos = await new Promise((resolve, reject) =>
+          navigator.geolocation.getCurrentPosition(resolve, reject, { timeout: 5000 })
+        );
+        const geoPlace = {
+          name: 'My Location',
+          admin1: 'India',
+          country: 'India',
+          latitude: pos.coords.latitude,
+          longitude: pos.coords.longitude
+        };
+        await loadWeather(geoPlace);
+        return;
+      } catch { /* GPS denied or timed out, fallback to Patna */ }
+    }
     try {
       const defaults = await api('/api/search?q=Patna');
       if (defaults[0]) await loadWeather(defaults[0]);
