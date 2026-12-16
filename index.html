@@ -350,6 +350,44 @@
         <canvas id="historyChart" height="210" aria-label="Temperature and rainfall history chart"></canvas>
         <p id="historySource" class="feature-footnote">Model-based reanalysis can be delayed by several days.</p>
       </article>
+
+            </article>
+
+      <!-- 👇 यहाँ नया AI Kisan & Climate Co-Pilot कार्ड जोड़ें -->
+      <article class="feature-card ai-copilot-card block" style="border: 1px solid rgba(56, 189, 248, 0.45);">
+        <div class="feature-heading">
+          <div>
+            <p class="feature-kicker">AGENTIC AI · ML + MCP + ICAR RAG</p>
+            <h2>🤖 AI Kisan & Climate Co-Pilot</h2>
+          </div>
+        </div>
+        <p class="feature-footnote" style="margin-bottom: 0.75rem;">
+          मौसम, मिट्टी, फसल रोग या अगले 7 दिनों के मंडी भाव के बारे में सीधा सवाल पूछें:
+        </p>
+        <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+          <input
+            type="text"
+            id="aiCopilotInput"
+            placeholder="उदा: मेरे पास 50 क्विंटल मक्का है, आज सिंचाई करूं या मंडी ले जाऊं?"
+            style="flex: 1; min-width: 220px; padding: 0.65rem 0.85rem; border-radius: 10px; border: 1px solid rgba(255,255,255,0.18); background: rgba(15, 23, 42, 0.6); color: inherit;"
+          />
+          <button
+            id="aiCopilotBtn"
+            type="button"
+            style="padding: 0.65rem 1.2rem; border-radius: 10px; font-weight: 600; cursor: pointer; background: #0284c7; color: #fff; border: none;"
+          >
+            Ask AI
+          </button>
+        </div>
+        <div
+          id="aiCopilotResponse"
+          style="margin-top: 1rem; white-space: pre-line; line-height: 1.65; font-size: 0.95rem;"
+        ></div>
+      </article>
+
+    </section>
+  </main>
+
     </section>
 
 

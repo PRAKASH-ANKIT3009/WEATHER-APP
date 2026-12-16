@@ -1486,6 +1486,51 @@ $('#btnLogout').addEventListener('click', logout);
 window.addEventListener('resize', drawHistoryChart);
 initialiseSectionNavigation();
 
+async function askKisanCopilot() {
+  const inputEl = $('#aiCopilotInput');
+  const outputEl = $('#aiCopilotResponse');
+  const btnEl = $('#aiCopilotBtn');
+  if (!inputEl || !outputEl || !btnEl) return;
+
+  const query = inputEl.value.trim();
+  if (!query) return;
+
+  let savedPlace = null;
+  try { savedPlace = JSON.parse(localStorage.getItem('mausam-last-place') || 'null'); } catch { /* ignore */ }
+
+  btnEl.disabled = true;
+  outputEl.textContent = '⏳ AI एजेंट लाइव मौसम, मंडी ML मॉडल और ICAR गाइड चेक कर रहा है...';
+
+  try {
+    const res = await fetch('/api/kisan-copilot', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        query,
+        location: savedPlace?.name || $('#currentLocation')?.textContent?.trim() || 'Patna',
+        state: savedPlace?.admin1 || $('#mandiState')?.value || 'Bihar',
+        crop: $('#cropSelect')?.value || $('#farmCrop')?.value || 'Maize',
+        soil: $('#soilSelect')?.value || 'Loam',
+        language: $('#globalLanguage')?.value || 'hi',
+        lat: Number(savedPlace?.latitude) || 25.59,
+        lon: Number(savedPlace?.longitude) || 85.13
+      })
+    });
+    const data = await res.json();
+    outputEl.textContent = data.answer || data.error || '⚠️ कोई जवाब नहीं मिला।';
+  } catch {
+    outputEl.textContent = '⚠️ AI सर्वर से संपर्क नहीं हो पाया। सुनिश्चित करें कि Python और Node सर्वर चल रहे हैं।';
+  } finally {
+    btnEl.disabled = false;
+  }
+}
+
+$('#aiCopilotBtn')?.addEventListener('click', askKisanCopilot);
+$('#aiCopilotInput')?.addEventListener('keydown', event => {
+  if (event.key === 'Enter') askKisanCopilot();
+});
+
+
 (async function startApp() {
   if (await openBackendIfAvailable()) return;
   await registerAppWorker();
