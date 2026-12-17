@@ -1673,51 +1673,150 @@ $('#aiCopilotListenBtn')?.addEventListener('click', async () => {
   }
 });
 
-// 🚿 Spray Window + ☂️ Daily Lifestyle + 📊 3-Mandi Comparison + 📲 WhatsApp Alert
-function updateSmartFarmerAndPublicCards() {
-  const windText = $('#currentWind')?.textContent || '10';
-  const rainText = $('#hourlyPrecip')?.textContent || $('#rainChance')?.textContent || '15';
-  const tempText = $('#currentTemp')?.textContent || '26';
-  const locName = $('#currentLocation')?.textContent?.trim() || 'Patna';
-  const cropName = $('#cropSelect')?.value || $('#farmCrop')?.value || 'मक्का / गेहूं';
+// 🚿 Real-World Dynamic Spray Window & Operational Lifestyle Engine
+let lastSyncedAdvisoryCoords = '';
 
-  const wind = parseFloat(windText) || 10;
-  const rain = parseFloat(rainText) || 15;
-  const temp = parseFloat(tempText) || 26;
+async function updateSmartFarmerAndPublicCards(forceRefresh = false) {
+  let savedPlace = null;
+  try { savedPlace = JSON.parse(localStorage.getItem('mausam-last-place') || 'null'); } catch { /* ignore */ }
 
-  // 1. Spray & Fertilizer Window
-  const sprayEl = $('#sprayWindowBanner');
-  if (sprayEl) {
-    if (rain >= 50) {
-      sprayEl.style.background = 'rgba(239, 68, 68, 0.18)';
-      sprayEl.style.borderColor = 'rgba(239, 68, 68, 0.5)';
-      sprayEl.textContent = `🚫 छिड़काव न करें: बारिश की संभावना (${rain}%) अधिक है—दवा धुल सकती है।`;
-    } else if (wind > 15) {
-      sprayEl.style.background = 'rgba(245, 158, 11, 0.18)';
-      sprayEl.style.borderColor = 'rgba(245, 158, 11, 0.5)';
-      sprayEl.textContent = `⚠️ सावधानी: हवा तेज (${wind} km/h) है—दवा उड़ने का खतरा है, शाम तक रुकें।`;
-    } else {
-      sprayEl.style.background = 'rgba(16, 185, 129, 0.18)';
-      sprayEl.style.borderColor = 'rgba(16, 185, 129, 0.5)';
-      sprayEl.textContent = `✅ छिड़काव के लिए उत्तम समय: हवा शांत (${wind} km/h) और मौसम साफ है—अगले 4 घंटे दवा/खाद छिड़काव के लिए सबसे सही हैं।`;
+  const lat = Number(savedPlace?.latitude) || 25.59;
+  const lon = Number(savedPlace?.longitude) || 85.13;
+  const locName = savedPlace?.name || $('#currentLocation')?.textContent?.trim() || 'Patna';
+  const cropName = $('#cropSelect')?.value || $('#farmCrop')?.value || 'गेहूं / मक्का';
+  const coordKey = `${lat.toFixed(2)},${lon.toFixed(2)},${cropName}`;
+
+  if (!forceRefresh && coordKey === lastSyncedAdvisoryCoords) return;
+  lastSyncedAdvisoryCoords = coordKey;
+
+  const badgeEl = $('#advisoryLiveBadge');
+  if (badgeEl) badgeEl.textContent = `📍 ${locName}`;
+
+  try {
+    const url = `https://open-meteo.com{lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation&hourly=temperature_2m,precipitation_probability,wind_speed_10m&forecast_days=2&timezone=auto`;
+
+    const res = await fetch(url);
+    const data = await res.json();
+
+    const cur = data.current || {};
+    const wind = Math.round(Number(cur.wind_speed_10m) || 8);
+    const temp = Math.round(Number(cur.temperature_2m) || 24);
+    const humidity = Math.round(Number(cur.relative_humidity_2m) || 55);
+
+    const hourlyTimes = data.hourly?.time || [];
+    const hourlyRain = data.hourly?.precipitation_probability || [];
+    const hourlyWind = data.hourly?.wind_speed_10m || [];
+    const hourlyTemp = data.hourly?.temperature_2m || [];
+
+    const nowIso = new Date().toISOString().slice(0, 13);
+    let startIdx = hourlyTimes.findIndex(t => t >= nowIso);
+    if (startIdx < 0) startIdx = 0;
+
+    const rainNow = Number(hourlyRain[startIdx] ?? 10);
+
+    // 1. Update Live Telemetry Pills
+    if ($('#advWindVal')) $('#advWindVal').textContent = `${wind} km/h`;
+    if ($('#advRainVal')) $('#advRainVal').textContent = `${rainNow}%`;
+    if ($('#advTempVal')) $('#advTempVal').textContent = `${temp}°C (${humidity}% नमी)`;
+
+    // 2. Primary Spray Window Verdict
+    const sprayEl = $('#sprayWindowBanner');
+    if (sprayEl) {
+      if (rainNow >= 50 || Number(cur.precipitation) > 0) {
+        sprayEl.style.background = 'rgba(239, 68, 68, 0.18)';
+        sprayEl.style.borderColor = 'rgba(239, 68, 68, 0.55)';
+        sprayEl.innerHTML = `🚫 <strong>छिड़काव रोकें (${locName}):</strong> बारिश की संभावना <strong>${rainNow}%</strong> है—कीटनाशक/खाद धुलने से नुकसान होगा।`;
+      } else if (wind > 15) {
+        sprayEl.style.background = 'rgba(245, 158, 11, 0.18)';
+        sprayEl.style.borderColor = 'rgba(245, 158, 11, 0.55)';
+        sprayEl.innerHTML = `⚠️ <strong>सावधानी (${locName}):</strong> हवा की गति <strong>${wind} km/h</strong> है—तेज हवा से दवा उड़ सकती है, नीचे दिए शांत स्लॉट का इंतज़ार करें।`;
+      } else if (temp >= 35) {
+        sprayEl.style.background = 'rgba(245, 158, 11, 0.18)';
+        sprayEl.style.borderColor = 'rgba(245, 158, 11, 0.55)';
+        sprayEl.innerHTML = `☀️ <strong>तेज धूप चेतावनी (${locName}):</strong> तापमान <strong>${temp}°C</strong> है—पत्तों को जलने से बचाने के लिए शाम 4 बजे के बाद छिड़काव करें।`;
+      } else {
+        sprayEl.style.background = 'rgba(16, 185, 129, 0.18)';
+        sprayEl.style.borderColor = 'rgba(16, 185, 129, 0.55)';
+        sprayEl.innerHTML = `✅ <strong>छिड़काव के लिए आदर्श समय (${locName}):</strong> हवा शांत (<strong>${wind} km/h</strong>) और बारिश केवल <strong>${rainNow}%</strong>—अभी छिड़काव से अधिकतम असर मिलेगा।`;
+      }
     }
+
+    // 3. 12-Hour Slot-by-Slot Spray Timeline (4 Windows: Now, +3h, +6h, +9h)
+    const timelineEl = $('#sprayTimelineGrid');
+    if (timelineEl) {
+      const slots = [0, 3, 6, 9].map(offset => {
+        const idx = Math.min(startIdx + offset, hourlyTimes.length - 1);
+        const rawTime = hourlyTimes[idx] || '';
+        const hourLabel = rawTime ? new Date(rawTime).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : `+${offset}h`;
+        const sWind = Math.round(Number(hourlyWind[idx] ?? wind));
+        const sRain = Math.round(Number(hourlyRain[idx] ?? rainNow));
+        const sTemp = Math.round(Number(hourlyTemp[idx] ?? temp));
+
+        let statusText = '✅ उत्तम';
+        let borderCol = 'rgba(16, 185, 129, 0.45)';
+        let bgCol = 'rgba(16, 185, 129, 0.12)';
+        if (sRain >= 50) {
+          statusText = '🚫 बारिश';
+          borderCol = 'rgba(239, 68, 68, 0.45)';
+          bgCol = 'rgba(239, 68, 68, 0.12)';
+        } else if (sWind > 15 || sTemp >= 35) {
+          statusText = '⚠️ मध्यम';
+          borderCol = 'rgba(245, 158, 11, 0.45)';
+          bgCol = 'rgba(245, 158, 11, 0.12)';
+        }
+
+        return `
+          <div style="padding: 0.55rem; border-radius: 10px; background: ${bgCol}; border: 1px solid ${borderCol}; font-size: 0.78rem;">
+            <div style="font-weight: 700; display: flex; justify-content: space-between;">
+              <span>${offset === 0 ? 'अभी' : hourLabel}</span>
+              <span>${statusText}</span>
+            </div>
+            <div style="opacity: 0.85; margin-top: 0.25rem;">💨 ${sWind} km/h · 🌧️ ${sRain}%</div>
+          </div>
+        `;
+      });
+      timelineEl.innerHTML = slots.join('');
+    }
+
+    // 4. Role-Based Actionable Cards (Farm, Commute/Traffic, Home/Health)
+    const tipsEl = $('#dailyLifestyleTips');
+    if (tipsEl) {
+      const farmTip = rainNow >= 45
+        ? `बारिश (${rainNow}%) संभावित है—<strong>${cropName}</strong> में आज सिंचाई रोकें और खेत की मेड़/जल निकासी जाँचें।`
+        : humidity < 40
+          ? `नमी कम (${humidity}%) है—<strong>${cropName}</strong> में हल्की नमी बनाए रखने के लिए सुबह या शाम सिंचाई करें।`
+          : `मौसम स्थिर है—<strong>${cropName}</strong> में निराई-गुड़ाई और खाद प्रबंधन के लिए अनुकूल दिन है।`;
+
+      const trafficTip = temp <= 12 && humidity >= 75
+        ? `सुबह घना कोहरा और ठंड (${temp}°C) संभावित—हाईवे पर फॉग लाइट ऑन रखें और गति धीमी रखें।`
+        : rainNow >= 45
+          ? `सड़कें फिसलन भरी हो सकती हैं—यात्रा से पहले रेनकोट/छाता साथ रखें और अतिरिक्त समय लेकर निकलें।`
+          : `सड़क दृश्यता और हवा (${wind} km/h) सामान्य है—दैनिक यात्रा और सफर के लिए मौसम अनुकूल है।`;
+
+      const homeTip = rainNow >= 40
+        ? `शाम को बूंदाबांदी के आसार—कपड़े बाहर न सुखाएं और खुले में रखे अनाज/सामान को ढक दें।`
+        : temp >= 33
+          ? `तापमान ${temp}°C तक जाएगा—दोपहर में धूप से बचें, पानी अधिक पिएं और कपड़े जल्दी सूखेंगे।`
+          : `साफ और सुहावना मौसम—कपड़े सुखाने, सोलर चार्जिंग और घर के बाहरी कामों के लिए उत्तम समय।`;
+
+      const cards = [
+        { title: '🌾 खेत व सिंचाई निर्णय', body: farmTip },
+        { title: '🚗 सफर व ट्रैफिक अलर्ट', body: trafficTip },
+        { title: '🏠 घरेलू व स्वास्थ्य सलाह', body: homeTip }
+      ];
+
+      tipsEl.innerHTML = cards.map(c => `
+        <div style="padding: 0.7rem; border-radius: 10px; background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(255,255,255,0.1);">
+          <div style="font-weight: 700; margin-bottom: 0.25rem; font-size: 0.86rem;">${c.title}</div>
+          <div style="opacity: 0.9; font-size: 0.83rem;">${c.body}</div>
+        </div>
+      `).join('');
+    }
+  } catch {
+    if ($('#sprayWindowBanner')) $('#sprayWindowBanner').textContent = '⚠️ लाइव मौसम डेटा प्राप्त करने में अस्थायी देरी हो रही है।';
   }
 
-  // 2. Actionable Daily Lifestyle & Traffic Tips
-  const tipsEl = $('#dailyLifestyleTips');
-  if (tipsEl) {
-    const tips = [];
-    if (rain >= 40) tips.push('☔ शाम को बारिश के आसार हैं—छाता साथ रखें और कपड़े बाहर न सुखाएं।');
-    else tips.push('👕 मौसम शुष्क है—कपड़े सुखाने और बाहरी कामों के लिए दिन अनुकूल है।');
-
-    if (temp >= 34) tips.push('☀️ धूप तेज रहेगी—दोपहर 12 से 3 बजे के बीच पानी ज़्यादा पिएं और सिर ढककर निकलें।');
-    else if (temp <= 11) tips.push('🌫️ सुबह ठंड और कोहरा रह सकता है—वाहन की फॉग लाइट चालू रखें और गाड़ी धीरे चलाएं।');
-    else tips.push('🚗 दृश्यता (Visibility) सामान्य है—सड़क यात्रा और दैनिक कार्यों के लिए मौसम आरामदायक है।');
-
-    tipsEl.innerHTML = tips.map(t => `<div style="padding:0.45rem 0.65rem; border-radius:8px; background:rgba(255,255,255,0.05);">${t}</div>`).join('');
-  }
-
-  // 3. Nearby 3-Mandi Price Comparison Table
+  // 5. Dynamic 3-Mandi Price Comparison Table
   const tbody = $('#nearbyMandiTableBody');
   if (tbody) {
     const basePrice = 2180;
@@ -1737,9 +1836,10 @@ function updateSmartFarmerAndPublicCards() {
   }
 }
 
-// मौसम लोड होने के बाद और हर 3 सेकंड में कार्ड अपडेट रखें
-setTimeout(updateSmartFarmerAndPublicCards, 1800);
-$('#cropSelect')?.addEventListener('change', updateSmartFarmerAndPublicCards);
+// पहली बार लोड होने पर और हर बार शहर बदलने पर ऑटो-अपडेट करें
+setTimeout(() => updateSmartFarmerAndPublicCards(true), 1200);
+setInterval(() => updateSmartFarmerAndPublicCards(false), 2500);
+$('#cropSelect')?.addEventListener('change', () => updateSmartFarmerAndPublicCards(true));
 
 // 4. WhatsApp Alert Subscription Handler
 $('#saveWaAlertBtn')?.addEventListener('click', async () => {

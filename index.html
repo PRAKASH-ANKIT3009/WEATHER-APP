@@ -419,21 +419,49 @@
         <div id="aiCopilotSuggestions" style="display: flex; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.85rem;"></div>
       </article>
 
-            <!-- 1️⃣ 🚿 Spray & Fertilizer Window + ☂️ Daily Lifestyle & Traffic Advice -->
+                  <!-- 1️⃣ 🚿 Live Dynamic Spray Window & Real-World Operational Dashboard -->
       <article class="feature-card smart-advisory-card block" style="border: 1px solid rgba(16, 185, 129, 0.4);">
-        <div class="feature-heading">
+        <div class="feature-heading" style="display: flex; justify-content: space-between; align-items: flex-start; gap: 0.5rem; flex-wrap: wrap;">
           <div>
-            <p class="feature-kicker">SPRAY WINDOW & DAILY LIFESTYLE</p>
-            <h2>🚿 छिड़काव अलर्ट और दैनिक सलाह</h2>
+            <p class="feature-kicker">LIVE TELEMETRY · SPRAY & LIFESTYLE</p>
+            <h2>🚿 छिड़काव विंडो और दैनिक निर्णय</h2>
+          </div>
+          <span id="advisoryLiveBadge" style="font-size: 0.75rem; padding: 0.25rem 0.6rem; border-radius: 999px; background: rgba(56, 189, 248, 0.16); border: 1px solid rgba(56, 189, 248, 0.35); font-weight: 600;">
+            📡 Live Sync
+          </span>
+        </div>
+
+        <!-- Live Weather Telemetry Strip -->
+        <div id="advisoryMetricsBar" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(95px, 1fr)); gap: 0.5rem; margin-bottom: 0.85rem;">
+          <div style="padding: 0.55rem; border-radius: 10px; background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(255,255,255,0.08); text-align: center;">
+            <div style="font-size: 0.72rem; opacity: 0.75;">💨 हवा की गति</div>
+            <div id="advWindVal" style="font-weight: 700; font-size: 0.95rem; margin-top: 0.15rem;">-- km/h</div>
+          </div>
+          <div style="padding: 0.55rem; border-radius: 10px; background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(255,255,255,0.08); text-align: center;">
+            <div style="font-size: 0.72rem; opacity: 0.75;">🌧️ बारिश आसार</div>
+            <div id="advRainVal" style="font-weight: 700; font-size: 0.95rem; margin-top: 0.15rem;">--%</div>
+          </div>
+          <div style="padding: 0.55rem; border-radius: 10px; background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(255,255,255,0.08); text-align: center;">
+            <div style="font-size: 0.72rem; opacity: 0.75;">🌡️ तापमान</div>
+            <div id="advTempVal" style="font-weight: 700; font-size: 0.95rem; margin-top: 0.15rem;">--°C</div>
           </div>
         </div>
-        <div id="sprayWindowBanner" style="padding: 0.85rem; border-radius: 10px; background: rgba(16, 185, 129, 0.15); border: 1px solid rgba(16, 185, 129, 0.4); font-weight: 600; margin-bottom: 0.85rem;">
-          ⏳ मौसम डेटा से छिड़काव का सही समय जाँचा जा रहा है...
+
+        <!-- Primary Spray Status Banner -->
+        <div id="sprayWindowBanner" style="padding: 0.85rem; border-radius: 10px; background: rgba(16, 185, 129, 0.15); border: 1px solid rgba(16, 185, 129, 0.4); font-weight: 600; margin-bottom: 0.85rem; line-height: 1.5;">
+          ⏳ लाइव मौसम डेटा लोड हो रहा है...
         </div>
-        <div id="dailyLifestyleTips" style="display: grid; gap: 0.5rem; font-size: 0.92rem; line-height: 1.55;">
-          <div>☂️ मौसम के अनुसार दैनिक ट्रैफिक और घरेलू सलाह लोड हो रही है...</div>
+
+        <!-- 12-Hour Spray Window Timeline Slots -->
+        <div style="margin-bottom: 0.9rem;">
+          <div style="font-size: 0.78rem; opacity: 0.8; margin-bottom: 0.45rem; font-weight: 600;">⏱️ अगले 12 घंटे का छिड़काव स्लॉट (Hourly Spray Windows):</div>
+          <div id="sprayTimelineGrid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(115px, 1fr)); gap: 0.45rem;"></div>
         </div>
+
+        <!-- Real-World Actionable Cards (Farm, Travel, Home) -->
+        <div id="dailyLifestyleTips" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 0.55rem; font-size: 0.88rem; line-height: 1.5;"></div>
       </article>
+
 
       <!-- 2️⃣ 📊 Nearby 3-Mandi Price Comparison + 📲 WhatsApp Alert Opt-in -->
       <article class="feature-card mandi-compare-card block" style="border: 1px solid rgba(245, 158, 11, 0.4);">
