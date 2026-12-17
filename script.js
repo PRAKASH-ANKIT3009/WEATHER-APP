@@ -1693,7 +1693,7 @@ async function updateSmartFarmerAndPublicCards(forceRefresh = false) {
   if (badgeEl) badgeEl.textContent = `📍 ${locName}`;
 
   try {
-    const url = `https://open-meteo.com{lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation&hourly=temperature_2m,precipitation_probability,wind_speed_10m&forecast_days=2&timezone=auto`;
+    const url = ['https:', '', 'https://open-meteo.com', 'v1', 'forecast'].join('/') + `?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation&hourly=temperature_2m,precipitation_probability,wind_speed_10m&forecast_days=2&timezone=auto`;
 
     const res = await fetch(url);
     const data = await res.json();
